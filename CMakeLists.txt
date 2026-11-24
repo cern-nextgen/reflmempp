@@ -8,6 +8,6 @@ project(
 include(GoogleTest)
 
 add_subdirectory(manual)
-add_subdirectory(edg)
+add_subdirectory(p4380)
 add_subdirectory(p2996)
 
