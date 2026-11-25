@@ -73,7 +73,42 @@ function(set_reflection_flags)
     set(REFLECTION_LINK_FLAGS ${link_flags} PARENT_SCOPE)
 endfunction()
 
-add_subdirectory(manual)
+option(AST "Generate ast/<src>_ast.cpp with clang -ast-print" OFF)
+
+function(print_ast src)
+    # The compiler ID is detected once at project() level, but subdirectories
+    # override CMAKE_CXX_COMPILER, so check the compiler's name instead.
+    get_filename_component(cxx_name "${CMAKE_CXX_COMPILER}" NAME)
+    if(NOT AST)
+        return()
+    endif()
+    if (NOT cxx_name MATCHES "clang")
+        message(WARNING "Printing AST is not supported with ${cxx_name}")
+        return()
+    endif()
+
+    # Use -ast-print to let the compiler write the printed AST into the ".cpp" file.
+    # This shows how the reflection code is processed.
+    # Compile options and include directories are taken from target ${src}.
+    set(out ${PROJECT_SOURCE_DIR}/ast/${src}_ast.cpp)
+    set(dep ${CMAKE_CURRENT_BINARY_DIR}/${src}_ast.d)
+    add_custom_command(
+        OUTPUT ${out}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${PROJECT_SOURCE_DIR}/ast
+        COMMAND ${CMAKE_CXX_COMPILER}
+                "$<TARGET_PROPERTY:${src},COMPILE_OPTIONS>"
+                "$<LIST:TRANSFORM,$<TARGET_PROPERTY:${src},INCLUDE_DIRECTORIES>,PREPEND,-I>"
+                -Xclang -ast-print -c ${CMAKE_CURRENT_SOURCE_DIR}/${src}.cpp -o ${out}
+                -MD -MF ${dep} -MT ${out}
+        DEPENDS ${src}.cpp
+        DEPFILE ${dep}
+        COMMENT "Writing AST-printed source ${src}_ast.cpp"
+        COMMAND_EXPAND_LISTS
+        VERBATIM
+    )
+    add_custom_target(${src}_ast ALL DEPENDS ${out})
+endfunction()
+
 add_subdirectory(p4380)
 add_subdirectory(p2996)
 

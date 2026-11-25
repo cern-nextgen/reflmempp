@@ -18,6 +18,8 @@ add_executable(${src} ${src}.cpp)
     target_compile_options(${src} PUBLIC ${REFLECTION_COMPILE_FLAGS})
     target_link_options(${src} PUBLIC ${REFLECTION_LINK_FLAGS})
     target_include_directories(${src} PUBLIC include include/kokkos/include/mdspan)
+    
+    print_ast(${src})
 endforeach()
 
 find_package(GTest REQUIRED)
