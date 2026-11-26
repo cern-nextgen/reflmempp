@@ -93,14 +93,17 @@ constexpr std::string to_str(size_t v) {
 template <typename... Ops>
 constexpr std::string GetSplitOpsString() {
   auto template_args_string = []<std::meta::info R, size_t I>() {
+    static constexpr auto indices = define_static_array(
+        template_arguments_of(R) |
+        std::views::transform([](std::meta::info a) consteval { return extract<size_t>(a); }));
+
     std::string r = "";
 
     if (I != 0)
       r += "_";
 
-    template for (constexpr auto a :
-                  define_static_array(template_arguments_of(R))) {
-      r += to_str(extract<size_t>(a));
+    for (size_t idx : indices) {
+      r += to_str(idx);
     }
     return r;
   };
