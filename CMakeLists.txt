@@ -51,6 +51,13 @@ function(set_reflection_flags)
         set(CMAKE_SKIP_RPATH TRUE PARENT_SCOPE)
         # Do not add -Wl,--dependency-file to the edg_prelink command
         set(CMAKE_LINK_DEPENDS_USE_LINKER FALSE PARENT_SCOPE)
+        # Do not add -MD -MT -MF depfile flags. They come from the top-level
+        # (GNU) compiler detection and eccp does not support them.
+        set(CMAKE_DEPFILE_FLAGS_CXX "" PARENT_SCOPE)
+        # eccp spells -isystem as --sys_include= (e.g. for GTest's headers).
+        set(CMAKE_INCLUDE_SYSTEM_FLAG_CXX "--sys_include=" PARENT_SCOPE)
+    elseif(cxx_name MATCHES "^(g\\+\\+|gcc)")
+        set(compile_flags -std=c++26 -freflection)
     elseif(cxx_name MATCHES "clang")
         get_clang_git_remotes(remotes)
         if(remotes MATCHES "bloomberg/clang-p2996")
