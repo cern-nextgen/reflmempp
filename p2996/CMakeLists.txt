@@ -18,6 +18,16 @@ add_executable(${src} ${src}.cpp)
     print_ast(${src})
 endforeach()
 
-find_package(GTest REQUIRED)
-target_link_libraries(struct_splitter PRIVATE GTest::gtest_main)
-gtest_discover_tests(struct_splitter)
+add_reflection_test(wrapper INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR})
+add_common_tests(
+    LAYOUT wrapper_layout.h
+    ABSTRACTORS WrapperVectorLayout WrapperSpanLayout WrapperPointerLayout
+    INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_reflection_test(struct_splitter INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR})
+add_common_tests(
+    LAYOUT struct_splitter_layout.h
+    ABSTRACTORS SplitAoS SplitSoA SplitSoAoS
+    INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}
+)

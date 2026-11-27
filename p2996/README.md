@@ -55,7 +55,7 @@ using PointSoAoS = PartitionedContainer<Point, SubPoint<0>, SubPoint<2, 1>>;    
 PointSoA q(n, 64);  // n elements, arrays aligned to 64 bytes
 q[0].z = 42;
 ```
-`PartitionedContainer` allocates each array separately. `PartitionedContainerContiguous` stores all arrays in one user-provided buffer of size `ComputeSize(n, alignment)`. See the tests in `struct_splitter.cpp`.
+`PartitionedContainer` allocates each array separately. `PartitionedContainerContiguous` stores all arrays in one user-provided buffer of size `ComputeSize(n, alignment)`. See `struct_splitter.cpp` for an example and `../tests/struct_splitter_layout.h` for the layouts under test.
 
 ## Build
-Requires a compiler supporting P2996 reflection. See the top-level [README](../README.md).
+Requires a compiler supporting P2996 reflection. See the top-level [README](../README.md). The tests are in `../tests` (`wrapper_tests`, `struct_splitter_tests`).

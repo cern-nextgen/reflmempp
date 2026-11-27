@@ -5,7 +5,11 @@ project(
     LANGUAGES CXX
 )
 
-include(GoogleTest)
+option(BUILD_TESTS "Build the unit tests in tests/ (requires GoogleTest)" OFF)
+if(BUILD_TESTS)
+    include(GoogleTest)
+    enable_testing()
+endif()
 
 # Get the git remote URLs of the LLVM source tree that CMAKE_CXX_COMPILER was
 # built from. Works for a clang run from its build tree (<build>/bin/clang++):
@@ -114,6 +118,55 @@ function(print_ast src)
         VERBATIM
     )
     add_custom_target(${src}_ast ALL DEPENDS ${out})
+endfunction()
+
+# Add a GoogleTest executable from tests/<name>.cpp with the reflection flags and include
+# directories of the calling subdirectory. Call it after set_reflection_flags(), from the
+# subdirectory whose compiler should build the tests.
+function(add_reflection_test name)
+    if(NOT BUILD_TESTS)
+        return()
+    endif()
+    find_package(GTest REQUIRED)
+    cmake_parse_arguments(ARG "" "" "INCLUDE_DIRECTORIES" ${ARGN})
+    add_executable(${name}_tests ${PROJECT_SOURCE_DIR}/tests/${name}.cpp)
+    target_compile_options(${name}_tests PRIVATE ${REFLECTION_COMPILE_FLAGS})
+    target_link_options(${name}_tests PRIVATE ${REFLECTION_LINK_FLAGS})
+    target_include_directories(${name}_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests ${ARG_INCLUDE_DIRECTORIES})
+    target_link_libraries(${name}_tests PRIVATE GTest::gtest_main)
+    gtest_discover_tests(${name}_tests TEST_PREFIX "${name}.")
+endfunction()
+
+# Add every test in tests/common/ for every abstractor in ABSTRACTORS (structs defined in the
+# header LAYOUT), with the same flags as add_reflection_test. Each (abstractor, test) pair is a
+# separate executable, so a test that does not compile for an abstractor fails only itself.
+# The executables are not built by `all`: ctest builds each one in the test <abstractor>.<test>.build,
+# and runs it in <abstractor>.<test>, which is skipped if the build failed.
+function(add_common_tests)
+    if(NOT BUILD_TESTS)
+        return()
+    endif()
+    find_package(GTest REQUIRED)
+    cmake_parse_arguments(ARG "" "LAYOUT" "ABSTRACTORS;INCLUDE_DIRECTORIES" ${ARGN})
+    file(GLOB test_sources CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/common/*.cpp)
+    foreach(abstractor ${ARG_ABSTRACTORS})
+        foreach(src ${test_sources})
+            get_filename_component(test ${src} NAME_WE)
+            set(target common_${abstractor}_${test})
+            add_executable(${target} EXCLUDE_FROM_ALL ${src})
+            target_compile_options(${target} PRIVATE ${REFLECTION_COMPILE_FLAGS})
+            target_link_options(${target} PRIVATE ${REFLECTION_LINK_FLAGS})
+            target_include_directories(${target} PRIVATE ${PROJECT_SOURCE_DIR}/tests ${ARG_INCLUDE_DIRECTORIES})
+            target_compile_definitions(${target} PRIVATE TEST_LAYOUT="${ARG_LAYOUT}" TEST_ABSTRACTOR=${abstractor})
+            target_link_libraries(${target} PRIVATE GTest::gtest_main)
+
+            add_test(NAME ${abstractor}.${test}.build
+                     COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --config $<CONFIG> --target ${target})
+            set_tests_properties(${abstractor}.${test}.build PROPERTIES FIXTURES_SETUP ${target})
+            add_test(NAME ${abstractor}.${test} COMMAND ${target})
+            set_tests_properties(${abstractor}.${test} PROPERTIES FIXTURES_REQUIRED ${target})
+        endforeach()
+    endforeach()
 endfunction()
 
 add_subdirectory(p4380)
