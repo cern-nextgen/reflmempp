@@ -17,25 +17,6 @@
 
 ////////////// Reflection utilities
 
-template <auto... V>
-struct replicator_type {
-  template <typename F>
-  constexpr auto operator>>(F body) const -> decltype(auto) {
-    return body.template operator()<V...>();
-  }
-};
-
-template <auto... V>
-replicator_type<V...> replicator = {};
-
-consteval auto ExpandAll(std::span<std::meta::info const> r) -> std::meta::info {
-  std::vector<std::meta::info> rv;
-  for (std::meta::info i : r) {
-    rv.push_back(reflect_constant(i));
-  }
-  return substitute(^^replicator, rv);
-}
-
 consteval auto nsdms(std::meta::info type) {
   return define_static_array(nonstatic_data_members_of(type, std::meta::access_context::current()));
 }
