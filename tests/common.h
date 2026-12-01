@@ -4,10 +4,28 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
+#include <new>
 #include <span>
 #include <string>
 #include <vector>
 #include "utils.h"
+
+// A buffer for layouts that place all arrays in one user-provided buffer. They align each array
+// relative to the start of the buffer, so the buffer itself must be aligned for the arrays to be
+// aligned. std::vector<std::byte> does not guarantee that.
+template <size_t Alignment>
+struct AlignedBuffer {
+  struct Deleter {
+    void operator()(std::byte *p) const { ::operator delete(p, std::align_val_t{Alignment}); }
+  };
+
+  explicit AlignedBuffer(size_t size)
+      : size(size), data(static_cast<std::byte *>(::operator new(size, std::align_val_t{Alignment}))) {}
+
+  size_t size;
+  std::unique_ptr<std::byte, Deleter> data;
+};
 
 // Reference members, so that a Point can be a view of one element of any layout.
 struct Inner {

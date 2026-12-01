@@ -1,4 +1,4 @@
-// Abstractors for PartitionedContainer, used by the tests in common/ and struct_splitter.cpp.
+// Abstractors for PartitionedContainerContiguous, used by the tests in common/ and struct_splitter.cpp.
 #ifndef TESTS_STRUCT_SPLITTER_LAYOUT_H
 #define TESTS_STRUCT_SPLITTER_LAYOUT_H
 
@@ -9,7 +9,7 @@
 #include <gtest/gtest.h>
 #include <vector>
 
-using struct_splitter::PartitionedContainer;
+using struct_splitter::PartitionedContainerContiguous;
 using struct_splitter::SplitStruct;
 using struct_splitter::SplitOp;
 
@@ -48,7 +48,7 @@ struct FirstApart {
   }
 };
 
-// Each partition is allocated separately, aligned to `alignment`.
+// The partitions are stored one after another in one buffer, each aligned to `alignment`.
 template <typename S, typename Partitioning>
 struct SplitLayout {
   static constexpr size_t alignment = 64;
@@ -68,7 +68,7 @@ private:
       SplitStruct<S, Sub>(SplitOp(p));
   }
 
-  // PartitionedContainer<S, Sub<p0...>, Sub<p1...>, ...>
+  // PartitionedContainerContiguous<S, Sub<p0...>, Sub<p1...>, ...>
   static consteval std::meta::info container() {
     std::vector<std::meta::info> args{^^S};
     for (const auto &p : Partitioning::of(member_count())) {
@@ -77,12 +77,18 @@ private:
         indices.push_back(std::meta::reflect_constant(static_cast<size_t>(i)));
       args.push_back(substitute(^^Sub, indices));
     }
-    return substitute(^^PartitionedContainer, args);
+    return substitute(^^PartitionedContainerContiguous, args);
   }
 
+  using C = typename[: container() :];
+
 public:
-  explicit SplitLayout(size_t n) : c(n, alignment) {}
-  typename[: container() :] c;
+  explicit SplitLayout(size_t n) : buf(C::ComputeSize(n, alignment)), c(buf.data.get(), n, alignment) {}
+
+  std::span<const std::byte> buffer() const { return {buf.data.get(), buf.size}; }
+
+  AlignedBuffer<alignment> buf; // declared before c, which points into it
+  C c;
 };
 
 template <typename S>

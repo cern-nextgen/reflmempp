@@ -29,16 +29,25 @@ consteval auto SplitOp(std::vector<int> indices) {
   return define_static_array(indices);
 }
 
+template <typename In, template <size_t> typename Out, typename... SplitOps>
+consteval void SplitStruct(SplitOps... ops);
+
 /* Helper method to get a list of data_member_specs for members in
  * the struct S based on the given a list of indices
  */
-template <typename S>
+template <typename In, template <size_t> typename Out>
 consteval auto GetMemberSpecs(std::span<const int> indices) {
-  auto members = nonstatic_data_members_of(^^S, std::meta::access_context::unchecked());
+  auto members = nonstatic_data_members_of(^^In, std::meta::access_context::unchecked());
 
   std::vector<std::meta::info> specs;
   for (auto index : indices) {
-    auto mem_descr = data_member_spec(remove_cvref(type_of(members[index])), {.name = identifier_of(members[index])});
+    constexpr auto m = remove_cvref(type_of(members[index]));
+    if (is_aggregate_type(m)) {
+      auto noop = std::views::iota(0, static_cast<int>(nsdms(m).size())) | std::ranges::to<std::vector<int>>();
+      SplitStruct<typename[: m :], Out>(SplitOp(noop));
+      m = substitute(^^Out, { noop });
+    }
+    auto mem_descr = data_member_spec(m, {.name = identifier_of(members[index])});
     specs.push_back(mem_descr);
   }
   return specs;
@@ -59,7 +68,7 @@ consteval void SplitStruct(SplitOps... ops) {
     return unpacked;
   };
 
-  (define_aggregate(substitute(^^Out, unpack_op(ops)), GetMemberSpecs<In>(ops)), ...);
+  (define_aggregate(substitute(^^Out, unpack_op(ops)), GetMemberSpecs<In, Out>(ops)), ...);
 };
 
 // clang-format on
