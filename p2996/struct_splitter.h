@@ -15,6 +15,8 @@
 #include <new>
 #include <ranges>
 
+namespace struct_splitter {
+
 ////////////// Reflection utilities
 
 consteval auto nsdms(std::meta::info type) {
@@ -239,5 +241,7 @@ public:
     }
   }
 };
+
+} // namespace struct_splitter
 
 #endif // STRUCT_SPLITTER_H

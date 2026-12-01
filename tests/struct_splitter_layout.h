@@ -7,58 +7,134 @@
 
 #include <cstddef>
 #include <gtest/gtest.h>
+#include <vector>
 
-// SplitOps index the top-level members of Point: x, y, z, inner. A nested struct is not split
-// further, so `inner` is stored as one Inner per element.
-template <size_t... Is>
-struct SubPoint;
+using struct_splitter::PartitionedContainer;
+using struct_splitter::SplitStruct;
+using struct_splitter::SplitOp;
 
-consteval {
-  SplitStruct<Point, SubPoint>(SplitOp({1, 2, 0, 3}), SplitOp({0}), SplitOp({1}), SplitOp({2}), SplitOp({3}),
-                               SplitOp({2, 1}));
-}
+// Partitionings of a struct with n top-level members, as lists of member indices per partition.
+// They are defined in terms of n so that they apply to any struct. A nested struct is not split
+// further, so e.g. Point::inner is stored as one Inner per element.
+
+// Reordered AoS, one array of structs with the members rotated by one. Point: y z inner x.
+struct Rotated {
+  static consteval std::vector<std::vector<int>> of(int n) {
+    std::vector<int> p;
+    for (int i = 1; i <= n; ++i)
+      p.push_back(i % n);
+    return {p};
+  }
+};
+
+// SoA, one array per member. Point: x | y | z | inner.
+struct PerMember {
+  static consteval std::vector<std::vector<int>> of(int n) {
+    std::vector<std::vector<int>> ps;
+    for (int i = 0; i < n; ++i)
+      ps.push_back({i});
+    return ps;
+  }
+};
+
+// SoAoS, the first member in its own array and the others reversed in one array of structs.
+// Point: x | inner z y.
+struct FirstApart {
+  static consteval std::vector<std::vector<int>> of(int n) {
+    std::vector<int> rest;
+    for (int i = n - 1; i > 0; --i)
+      rest.push_back(i);
+    return {{0}, rest};
+  }
+};
 
 // Each partition is allocated separately, aligned to `alignment`.
-template <typename... Partitions>
+template <typename S, typename Partitioning>
 struct SplitLayout {
   static constexpr size_t alignment = 64;
+
+  // The partition types, Sub<member indices...>. Declared in this class because a consteval
+  // block in a class template can only define types nested in that class.
+  template <size_t... Is>
+  struct Sub;
+
+private:
+  static consteval int member_count() {
+    return nonstatic_data_members_of(^^S, std::meta::access_context::current()).size();
+  }
+
+  consteval {
+    for (const auto &p : Partitioning::of(member_count()))
+      SplitStruct<S, Sub>(SplitOp(p));
+  }
+
+  // PartitionedContainer<S, Sub<p0...>, Sub<p1...>, ...>
+  static consteval std::meta::info container() {
+    std::vector<std::meta::info> args{^^S};
+    for (const auto &p : Partitioning::of(member_count())) {
+      std::vector<std::meta::info> indices;
+      for (int i : p)
+        indices.push_back(std::meta::reflect_constant(static_cast<size_t>(i)));
+      args.push_back(substitute(^^Sub, indices));
+    }
+    return substitute(^^PartitionedContainer, args);
+  }
+
+public:
   explicit SplitLayout(size_t n) : c(n, alignment) {}
-  PartitionedContainer<Point, Partitions...> c;
+  typename[: container() :] c;
 };
 
-// Reordered AoS: y z x inner | y z x inner | ...
-struct SplitAoS : SplitLayout<SubPoint<1, 2, 0, 3>> {
-  using SplitLayout::SplitLayout;
-  using P = SubPoint<1, 2, 0, 3>;
-  static constexpr std::ptrdiff_t s = sizeof(P);
-  static constexpr ExpectedLayout expected_layout = {{{s, false, 0, offsetof(P, x)},
-                                                      {s, true, 0, offsetof(P, y)},
-                                                      {s, false, 0, offsetof(P, z)},
-                                                      {s, false, 0, offsetof(P, inner) + offsetof(Inner, a)},
-                                                      {s, false, 0, offsetof(P, inner) + offsetof(Inner, b)}}};
+template <typename S>
+struct SplitAoS : SplitLayout<S, Rotated> {
+  using SplitLayout<S, Rotated>::SplitLayout;
+};
+template <typename S>
+struct SplitSoA : SplitLayout<S, PerMember> {
+  using SplitLayout<S, PerMember>::SplitLayout;
+};
+template <typename S>
+struct SplitSoAoS : SplitLayout<S, FirstApart> {
+  using SplitLayout<S, FirstApart>::SplitLayout;
 };
 
-// SoA of the top-level members: xxx | yyy | zzz | (a b)(a b)(a b)
-struct SplitSoA : SplitLayout<SubPoint<0>, SubPoint<1>, SubPoint<2>, SubPoint<3>> {
-  using SplitLayout::SplitLayout;
-  static constexpr std::ptrdiff_t s = sizeof(SubPoint<3>);
-  static constexpr ExpectedLayout expected_layout = {{{sizeof(float), true},
-                                                      {sizeof(int), true},
-                                                      {sizeof(double), true},
-                                                      {s, true, 0, offsetof(Inner, a)},
-                                                      {s, false, 0, offsetof(Inner, b)}}};
+// Inner and the Subs containing it are not standard-layout (they have reference members), so
+// offsetof on them is only conditionally supported. GCC and Clang support it for these types.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+
+template <>
+struct ExpectedLayout<Point, SplitAoS> {
+  using P = SplitAoS<Point>::Sub<1, 2, 3, 0>;
+  static constexpr std::ptrdiff_t stride = sizeof(P);
+  static constexpr PointMemberLayouts value = {{{stride, false, 0, offsetof(P, x)},
+                                                {stride, true, 0, offsetof(P, y)},
+                                                {stride, false, 0, offsetof(P, z)},
+                                                {stride, false, 0, offsetof(P, inner) + offsetof(Inner, a)},
+                                                {stride, false, 0, offsetof(P, inner) + offsetof(Inner, b)}}};
 };
 
-// SoAoS: xxx | zyzyzy | (a b)(a b)(a b)
-struct SplitSoAoS : SplitLayout<SubPoint<0>, SubPoint<2, 1>, SubPoint<3>> {
-  using SplitLayout::SplitLayout;
-  using ZY = SubPoint<2, 1>;
-  static constexpr std::ptrdiff_t zy = sizeof(ZY), s = sizeof(SubPoint<3>);
-  static constexpr ExpectedLayout expected_layout = {{{sizeof(float), true},
-                                                      {zy, false, 0, offsetof(ZY, y)},
-                                                      {zy, true, 0, offsetof(ZY, z)},
-                                                      {s, true, 1, offsetof(Inner, a)},
-                                                      {s, false, 1, offsetof(Inner, b)}}};
+template <>
+struct ExpectedLayout<Point, SplitSoA> {
+  static constexpr std::ptrdiff_t stride = sizeof(SplitSoA<Point>::Sub<3>);
+  static constexpr PointMemberLayouts value = {{{sizeof(float), true},
+                                                {sizeof(int), true},
+                                                {sizeof(double), true},
+                                                {stride, true, 0, offsetof(Inner, a)},
+                                                {stride, false, 0, offsetof(Inner, b)}}};
 };
+
+template <>
+struct ExpectedLayout<Point, SplitSoAoS> {
+  using P = SplitSoAoS<Point>::Sub<3, 2, 1>;
+  static constexpr std::ptrdiff_t stride = sizeof(P);
+  static constexpr PointMemberLayouts value = {{{sizeof(float), true},
+                                                {stride, false, 0, offsetof(P, y)},
+                                                {stride, false, 0, offsetof(P, z)},
+                                                {stride, true, 0, offsetof(P, inner) + offsetof(Inner, a)},
+                                                {stride, false, 0, offsetof(P, inner) + offsetof(Inner, b)}}};
+};
+
+#pragma GCC diagnostic pop
 
 #endif // TESTS_STRUCT_SPLITTER_LAYOUT_H

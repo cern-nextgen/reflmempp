@@ -21,7 +21,7 @@ endforeach()
 add_reflection_test(wrapper INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR})
 add_common_tests(
     LAYOUT wrapper_layout.h
-    ABSTRACTORS WrapperVectorLayout WrapperSpanLayout WrapperPointerLayout
+    ABSTRACTORS WrapperSoAVector WrapperSoASpan WrapperSoAPointer
     INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}
 )
 

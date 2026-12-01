@@ -5,7 +5,9 @@
 #include <array>
 #include <cstddef>
 #include <span>
+#include <string>
 #include <vector>
+#include "utils.h"
 
 // Reference members, so that a Point can be a view of one element of any layout.
 struct Inner {
@@ -35,24 +37,20 @@ struct Track {
   std::span<float> hit_idxs;
 };
 
-struct TrackInit {
-  int id;
-  std::vector<float> hit_idxs;
-};
-
-/* Layout abstractors: each layout header (p4380_layout.h, ...) defines one struct L per layout
- * under test, listed as ABSTRACTORS in the CMakeLists.txt that calls add_common_tests. Every test
- * in common/ is built and run for every abstractor. A test fails to build if the abstractor
- * lacks a member the test uses, so the results show which abstraction supports what.
+/* Layout abstractors: each layout header (p4380_layout.h, ...) defines one class template L<S>
+ * per layout under test, holding a container of S in that layout, and lists them as ABSTRACTORS in
+ * the CMakeLists.txt that calls add_common_tests. Every test in common/ is built and run for every
+ * abstractor. A test fails to build if the abstractor lacks a member the test uses, so the results
+ * show which abstraction supports what.
  *
  * Members used by the tests:
- *   L l(n);                                // creates l.c with n elements
- *   l.c[i]                                 // AoS-style access, returns a Point-like view
+ *   L<S> l(n);                             // creates l.c with n value-initialized elements
+ *   L<S> l({v...});                        // creates l.c from values, e.g. for S = Track
+ *   l.c[i]                                 // AoS-style access, returns an S-like view
  *   l.c.x[i], l.c.inner.a[i]               // SoA-style access
  *   l.c.begin(), l.c.end()                 // iterators
- *   L::expected_layout, L::alignment       // memory layout the abstraction is meant to produce
+ *   L<S>::alignment, ExpectedLayout<S, L>  // memory layout the abstraction is meant to produce
  *   l.buffer()                             // the single external buffer holding all members
- *   L::Tracks t({TrackInit...});           // container t.c of Tracks (variable-length members)
  */
 
 // Per scalar member, in the order of point_members(): the byte distance between consecutive
@@ -65,9 +63,12 @@ struct MemberLayout {
   int array = -1;
   std::ptrdiff_t offset = 0;
 };
-using ExpectedLayout = std::array<MemberLayout, 5>;
+using PointMemberLayouts = std::array<MemberLayout, 5>;
 
-inline constexpr std::array<const char *, 5> point_member_names = {"x", "y", "z", "inner.a", "inner.b"};
+// Expected layout of the members of L<S>, as `static constexpr value`, an array of MemberLayout
+// (PointMemberLayouts for S = Point). Specialized by the layout headers.
+template <typename S, template <typename> class L>
+struct ExpectedLayout;
 
 // Byte address of an object, so that distances between members of different types can be compared.
 template <typename T>
@@ -75,9 +76,38 @@ const std::byte *addr(const T &v) {
   return reinterpret_cast<const std::byte *>(&v);
 }
 
-template <typename P>
-std::array<const std::byte *, 5> point_members(const P &p) {
-  return {addr(p.x), addr(p.y), addr(p.z), addr(p.inner.a), addr(p.inner.b)};
+// Addresses of the leaf members of s, in the order of member_names<S>().
+// Uses template for rather than an index_sequence lambda splicing a captured constexpr
+// array, which crashes clang codegen (CGExpr.cpp UNREACHABLE).
+template <typename S>
+std::vector<const std::byte *> member_addrs(const S &s) {
+  std::vector<const std::byte *> r;
+  template for (constexpr auto m : std::define_static_array(nsdms(^^S))) {
+    if constexpr (type_is_struct(type_of(m))) {
+      auto nested = member_addrs(s.[:m:]);
+      r.insert(r.end(), nested.begin(), nested.end());
+    } else {
+      r.push_back(addr(s.[:m:]));
+    }
+  }
+  return r;
+}
+
+// Names of the leaf members of S in declaration order, nested ones as "outer.inner".
+// Recurses through a function template like member_addrs, not a lambda, which crashes clang.
+template <typename S>
+std::vector<std::string> member_names(const std::string &prefix = "") {
+  std::vector<std::string> r;
+  template for (constexpr auto m : std::define_static_array(nsdms(^^S))) {
+    std::string name = prefix + std::string(identifier_of(m));
+    if constexpr (type_is_struct(type_of(m))) {
+      auto nested = member_names<typename[: type_of(m) :]>(name + ".");
+      r.insert(r.end(), nested.begin(), nested.end());
+    } else {
+      r.push_back(name);
+    }
+  }
+  return r;
 }
 
 #endif // TESTS_COMMON_H

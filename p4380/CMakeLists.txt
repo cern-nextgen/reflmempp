@@ -16,12 +16,12 @@ foreach(src ${P4380_SOURCES})
 
     print_ast(${src})
 endforeach()
- 
+
 
 set(P4380_TEST_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/include/kokkos/include/mdspan)
 add_reflection_test(p4380 INCLUDE_DIRECTORIES ${P4380_TEST_INCLUDES})
 add_common_tests(
     LAYOUT p4380_layout.h
-    ABSTRACTORS P4380Layout
+    ABSTRACTORS P4380SoA
     INCLUDE_DIRECTORIES ${P4380_TEST_INCLUDES}
 )

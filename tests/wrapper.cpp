@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+using PointSoA = MemLayout::Wrapper<Point, std::vector>;
+using PointSpan = MemLayout::Wrapper<Point, std::span>;
 using PointVal = MemLayout::Wrapper<Point, MemLayout::value>;
 using PointRef = MemLayout::Wrapper<Point, MemLayout::reference>;
 
@@ -24,7 +26,7 @@ TEST(Wrapper, InitializerLists) {
 }
 
 TEST(Wrapper, SpanViewSharesStorage) {
-  WrapperVectorLayout l(3);
+  WrapperSoAVector<Point> l(3);
   PointSpan span = l.c;
   span[1].x = 3.0f;
   EXPECT_EQ(l.c[1].x, 3.0f);
@@ -33,7 +35,7 @@ TEST(Wrapper, SpanViewSharesStorage) {
 }
 
 TEST(Wrapper, ReferenceToElement) {
-  WrapperVectorLayout l(3);
+  WrapperSoAVector<Point> l(3);
   PointRef ref = l.c[2];
   ref.y = 8;
   EXPECT_EQ(l.c[2].y, 8);

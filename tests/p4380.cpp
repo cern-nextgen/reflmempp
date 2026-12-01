@@ -6,15 +6,15 @@
 
 TEST(P4380, ComputeSize) {
   // One array per scalar member (x, y, z, inner.a, inner.b), each rounded up to 64 bytes.
-  EXPECT_EQ(P4380Layout::SoA::ComputeSize(3), 5 * 64u);
+  EXPECT_EQ(P4380SoA<Point>::SoA::ComputeSize(3), 5 * 64u);
   // float, int, unsigned int: 16 * 4 = 64 bytes; double, unsigned long: 16 * 8 = 128 bytes.
-  EXPECT_EQ(P4380Layout::SoA::ComputeSize(16), 3 * 64u + 2 * 128u);
+  EXPECT_EQ(P4380SoA<Point>::SoA::ComputeSize(16), 3 * 64u + 2 * 128u);
 }
 
 // Arrays follow the member declaration order (nested members in place), each starting at a
 // multiple of the alignment from the start of the buffer.
 TEST(P4380, ArraysInDeclarationOrderAndAligned) {
-  P4380Layout l(3);
+  P4380SoA<Point> l(3);
   const std::byte *buf = l.buf.data.get();
   EXPECT_EQ(addr(l.c.x[0]), buf);
   EXPECT_EQ(addr(l.c.y[0]), buf + 64);
@@ -25,8 +25,8 @@ TEST(P4380, ArraysInDeclarationOrderAndAligned) {
 }
 
 TEST(P4380, PushBack) {
-  AlignedBuffer<64> buf{P4380Layout::SoA::ComputeSize(2)};
-  P4380Layout::SoA c(buf.data.get(), buf.size, 2);
+  AlignedBuffer<64> buf{P4380SoA<Point>::SoA::ComputeSize(2)};
+  P4380SoA<Point>::SoA c(buf.data.get(), buf.size, 2);
   EXPECT_EQ(c.size(), 0u);
 
   c.push_back({1.0f, 2, 3.0, {4u, 5ul}});

@@ -169,6 +169,8 @@ function(add_common_tests)
     endforeach()
 endfunction()
 
+# include/utils.h needs mdspan.hpp, which lives in the p4380 kokkos submodule.
+include_directories(include p4380/include/kokkos/include/mdspan)
 add_subdirectory(p4380)
 add_subdirectory(p2996)
 

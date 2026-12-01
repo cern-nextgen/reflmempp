@@ -1,7 +1,7 @@
 #include "fixture.h"
 
 TEST_F(Common, VariableLengthMembers) {
-  L::Tracks t({{1, {1.0f, 2.0f}}, {2, {3.0f, 4.0f, 5.0f}}, {3, {}}});
+  Abstractor<Track> t({{1, {1.0f, 2.0f}}, {2, {3.0f, 4.0f, 5.0f}}, {3, {}}});
   auto &c = t.c;
 
   ASSERT_EQ(c[0].hit_idxs.size(), 2u);

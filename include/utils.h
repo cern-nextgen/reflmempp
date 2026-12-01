@@ -12,7 +12,10 @@
 #include "mdspan.hpp"
 
 #include <meta>
+
+#ifdef __cpp_lib_token_sequence
 #include <debugging>
+#endif
 
 ///
 // Containers
@@ -129,12 +132,14 @@ consteval std::meta::info get_scalar_type(std::meta::info t) {
 // Print utilities
 ///
 
+#ifdef __cpp_lib_token_sequence
 consteval void print_and_inject(std::meta::token_sequence tokens) {
   std::constexpr_print_str(stringize(tokens));
   queue_injection(tokens);
 }
+#endif
 
-auto indent_string(int indent) {
+inline auto indent_string(int indent) {
   std::string r;
   for (int i = 0; i < indent; i++) {
     r += std::string(" ");

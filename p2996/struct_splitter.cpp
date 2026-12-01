@@ -4,6 +4,10 @@
 
 #include <print>
 
+using struct_splitter::PartitionedContainer;
+using struct_splitter::SplitStruct;
+using struct_splitter::SplitOp;
+
 struct Point {
   float &x;
   int &y;
