@@ -13,7 +13,8 @@ using struct_splitter::PartitionedContainer;
 using struct_splitter::DoSplit;
 using struct_splitter::SplitOp;
 
-// Partitionings of a struct with n top-level members, as lists of member indices per partition.
+// Partitionings of a struct with n leaves (members, or elements of [[= flatten]] arrays, see
+// struct_splitter::GetLeaves), as lists of leaf indices per partition.
 // They are defined in terms of n so that they apply to any struct. A nested struct is not split
 // further, so e.g. Point::inner is stored as one Inner per element.
 
@@ -59,25 +60,26 @@ struct SplitLayout {
   struct Sub;
 
 private:
-  static consteval int member_count() {
-    return nonstatic_data_members_of(^^S, std::meta::access_context::current()).size();
+  static consteval int leaf_count() {
+    return struct_splitter::LeafCount(^^S);
   }
 
   consteval {
-    for (const auto &p : Partitioning::of(member_count()))
+    for (const auto &p : Partitioning::of(leaf_count()))
       DoSplit<S, Sub>(SplitOp(p));
   }
 
   // PartitionedContainer<S, Sub<p0...>, Sub<p1...>, ...>
   static consteval std::meta::info container() {
     std::vector<std::meta::info> args{^^S};
-    for (const auto &p : Partitioning::of(member_count())) {
+    for (const auto &p : Partitioning::of(leaf_count())) {
       std::vector<std::meta::info> indices;
       for (int i : p)
         indices.push_back(std::meta::reflect_constant(static_cast<size_t>(i)));
       args.push_back(substitute(^^Sub, indices));
     }
-    return substitute(^^PartitionedContainer, args);
+    // Qualified, as reflecting the using-declaration of PartitionedContainer is ill-formed
+    return substitute(^^struct_splitter::PartitionedContainer, args);
   }
 
 public:
@@ -133,6 +135,36 @@ struct ExpectedLayout<Point, SplitSoAoS> {
                                                 {stride, false, 0, offsetof(P, z)},
                                                 {stride, true, 0, offsetof(P, inner) + offsetof(Inner, a)},
                                                 {stride, false, 0, offsetof(P, inner) + offsetof(Inner, b)}}};
+};
+
+// Hit has the leaves pos_0, pos_1, pos_2 and layer, see the partitionings above.
+// AoS: pos_1 pos_2 layer pos_0.
+template <>
+struct ExpectedLayout<Hit, SplitAoS> {
+  using P = SplitAoS<Hit>::Sub<1, 2, 3, 0>;
+  static constexpr std::ptrdiff_t stride = sizeof(P);
+  static constexpr HitMemberLayouts value = {{{stride, false, 0, offsetof(P, pos_0)},
+                                              {stride, true, 0, offsetof(P, pos_1)},
+                                              {stride, false, 0, offsetof(P, pos_2)},
+                                              {stride, false, 0, offsetof(P, layer)}}};
+};
+
+// SoA: pos_0 | pos_1 | pos_2 | layer.
+template <>
+struct ExpectedLayout<Hit, SplitSoA> {
+  static constexpr HitMemberLayouts value = {
+      {{sizeof(float), true}, {sizeof(float), true}, {sizeof(float), true}, {sizeof(int), true}}};
+};
+
+// SoAoS: pos_0 | layer pos_2 pos_1.
+template <>
+struct ExpectedLayout<Hit, SplitSoAoS> {
+  using P = SplitSoAoS<Hit>::Sub<3, 2, 1>;
+  static constexpr std::ptrdiff_t stride = sizeof(P);
+  static constexpr HitMemberLayouts value = {{{sizeof(float), true},
+                                              {stride, false, 0, offsetof(P, pos_1)},
+                                              {stride, false, 0, offsetof(P, pos_2)},
+                                              {stride, true, 0, offsetof(P, layer)}}};
 };
 
 #pragma GCC diagnostic pop

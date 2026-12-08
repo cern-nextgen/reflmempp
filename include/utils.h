@@ -1,7 +1,9 @@
 #ifndef UTILS_H
 #define UTILS_H
 
+#include <array>
 #include <concepts>
+#include <cstddef>
 #include <iostream>
 #include <span>
 #include <type_traits>
@@ -17,6 +19,8 @@
 #include <debugging>
 #endif
 
+namespace rmpp {
+
 ///
 // Containers
 ///
@@ -27,6 +31,21 @@ template <typename _IndexType, size_t... _Extents>
 using extents = Kokkos::extents<_IndexType, _Extents...>;
 
 using layout_stride = Kokkos::layout_stride;
+
+/// Annotation for an array member (std::array or ref_array) whose elements may be stored apart,
+/// e.g. each in its own partition: `[[= flatten]] ref_array<float, 3> pos;`.
+struct flatten_t {};
+inline constexpr flatten_t flatten{};
+
+/// References to the N elements of a flattened array, which need not be contiguous, so a view
+/// cannot hold a reference to a std::array for them.
+template <typename T, size_t N>
+struct ref_array {
+  std::array<T *, N> ptrs;
+
+  T &operator[](size_t i) const { return *ptrs[i]; }
+  static constexpr size_t size() { return N; }
+};
 
 template <typename T>
 concept Struct = std::is_class_v<T> && !std::is_union_v<T>;
@@ -91,7 +110,7 @@ struct get_inner_type<T> {
 };
 
 ///
-// Methods taking std::meta::info
+// Reflection utilities
 ///
 consteval auto nsdms(std::meta::info type) -> std::vector<std::meta::info> {
   return nonstatic_data_members_of(type, std::meta::access_context::current());
@@ -120,11 +139,6 @@ template <typename T>
 using inner_type = get_inner_type<T>::type;
 
 consteval std::meta::info get_scalar_type(std::meta::info t) {
-  // if (type_is_container(t)) { return
-  // get_scalar_type(template_arguments_of(t)[0]); } return t;
-
-  // Can i do this with just without inner_type and just get_inner_type
-  // instead?
   return substitute(^^inner_type, {t});
 }
 
@@ -184,5 +198,7 @@ void print_soa_as_aos(auto &aos) {
     };
   }
 }
+
+} // namespace rmpp
 
 #endif // UTILS_H

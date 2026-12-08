@@ -9,6 +9,12 @@
 #include <vector>
 #include "utils.h"
 
+// The utilities used by the tests and the test structs
+using rmpp::flatten;
+using rmpp::nsdms;
+using rmpp::ref_array;
+using rmpp::type_is_struct;
+
 // Reference members, so that a Point can be a view of one element of any layout.
 struct Inner {
   unsigned int &a;
@@ -35,6 +41,13 @@ struct Point {
 struct Track {
   int &id;
   std::span<float> hit_idxs;
+};
+
+// A flattened array member: its elements may be stored apart, e.g. each in its own array, so the
+// view holds a ref_array of references to them rather than a reference to a std::array.
+struct Hit {
+  [[= flatten]] ref_array<float, 3> pos;
+  int &layer;
 };
 
 /* Layout abstractors: each layout header (p4380_layout.h, ...) defines one class template L<S>
@@ -64,9 +77,11 @@ struct MemberLayout {
   std::ptrdiff_t offset = 0;
 };
 using PointMemberLayouts = std::array<MemberLayout, 5>;
+using HitMemberLayouts = std::array<MemberLayout, 4>;  // pos[0], pos[1], pos[2], layer
 
 // Expected layout of the members of L<S>, as `static constexpr value`, an array of MemberLayout
-// (PointMemberLayouts for S = Point). Specialized by the layout headers.
+// (PointMemberLayouts for S = Point, HitMemberLayouts for S = Hit). Specialized by the layout
+// headers.
 template <typename S, template <typename> class L>
 struct ExpectedLayout;
 
@@ -76,14 +91,22 @@ const std::byte *addr(const T &v) {
   return reinterpret_cast<const std::byte *>(&v);
 }
 
+// The elements of a flattened array are separate leaves, so it is checked before type_is_struct,
+// which a ref_array also satisfies.
+consteval bool type_is_ref_array(std::meta::info type) {
+  type = remove_cvref(type);
+  return has_template_arguments(type) && template_of(type) == ^^rmpp::ref_array;
+}
+
 // Addresses of the leaf members of s, in the order of member_names<S>().
-// Uses template for rather than an index_sequence lambda splicing a captured constexpr
-// array, which crashes clang codegen (CGExpr.cpp UNREACHABLE).
 template <typename S>
 std::vector<const std::byte *> member_addrs(const S &s) {
   std::vector<const std::byte *> r;
   template for (constexpr auto m : std::define_static_array(nsdms(^^S))) {
-    if constexpr (type_is_struct(type_of(m))) {
+    if constexpr (type_is_ref_array(type_of(m))) {
+      for (size_t d = 0; d < s.[:m:].size(); ++d)
+        r.push_back(addr(s.[:m:][d]));
+    } else if constexpr (type_is_struct(type_of(m))) {
       auto nested = member_addrs(s.[:m:]);
       r.insert(r.end(), nested.begin(), nested.end());
     } else {
@@ -93,14 +116,17 @@ std::vector<const std::byte *> member_addrs(const S &s) {
   return r;
 }
 
-// Names of the leaf members of S in declaration order, nested ones as "outer.inner".
-// Recurses through a function template like member_addrs, not a lambda, which crashes clang.
+// Names of the leaf members of S in declaration order, nested ones as "outer.inner" and the
+// elements of a flattened array as "array[d]".
 template <typename S>
 std::vector<std::string> member_names(const std::string &prefix = "") {
   std::vector<std::string> r;
   template for (constexpr auto m : std::define_static_array(nsdms(^^S))) {
     std::string name = prefix + std::string(identifier_of(m));
-    if constexpr (type_is_struct(type_of(m))) {
+    if constexpr (type_is_ref_array(type_of(m))) {
+      for (size_t d = 0; d < [:type_of(m):]::size(); ++d)
+        r.push_back(name + "[" + std::to_string(d) + "]");
+    } else if constexpr (type_is_struct(type_of(m))) {
       auto nested = member_names<typename[: type_of(m) :]>(name + ".");
       r.insert(r.end(), nested.begin(), nested.end());
     } else {

@@ -55,6 +55,28 @@ using PointSoAoS = PartitionedContainer<Point, SubPoint<0>, SubPoint<2, 1>>;    
 PointSoA q(n, 64);  // n elements, arrays aligned to 64 bytes
 q[0].z = 42;
 ```
+### Flattening array members
+By default an array member is a single member, so it is always stored whole. For example, the SoA layout of `std::array<int, 3> abc`, results in a flat array with all the array elements back to back. Annotate it with `rmpp::flatten` (from `utils.h`) to make each element a separate *leaf*. A leaf can then go in its own partition, e.g. one array per array element so that all `abc[0]`, `abc[1]`, and `abc[2]` are stored in separate arrays. SplitOp indices count leaves in declaration order, so a struct without annotations has one leaf per member.
+
+In the view struct, a flattened array member should an `rmpp::ref_array<T, N>`: N references to the elements, which could be non-contiguous. Element `e` of a flattened `pos` becomes the member `pos_e` of the substructs:
+```cpp
+struct Hit {
+  [[= rmpp::flatten]] rmpp::ref_array<float, 3> pos;  // leaves 0, 1, 2
+  int &layer;                                         // leaf 3
+};
+
+template <size_t... Is>
+struct SubHit;
+
+consteval { DoSplit<Hit, SubHit>(SplitOp({0}), SplitOp({1}), SplitOp({2}), SplitOp({3})); }
+
+using HitSoA = PartitionedContainer<Hit, SubHit<0>, SubHit<1>, SubHit<2>, SubHit<3>>;  // xxx yyy zzz lll
+
+HitSoA h(n, 64);
+h[0].pos[1] = 2.0f;  // AoS-style access, stored in the array of SubHit<1>{float pos_1}
+```
+`struct_splitter::LeafCount(^^S)` gives the number of leaves, e.g. to generate layouts. `flatten` on a member that is not a `std::array` or `ref_array` is a compile error.
+
 `PartitionedContainer` allocates each array separately. `PartitionedContainerContiguous` stores all arrays in one user-provided buffer of size `ComputeSize(n, alignment)`. See `struct_splitter.cpp` for an example and `../tests/struct_splitter_layout.h` for the layouts under test.
 
 ## Build

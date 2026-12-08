@@ -15,6 +15,8 @@
 #include <new>
 #include <ranges>
 
+#include "utils.h"
+
 namespace struct_splitter {
 
 ////////////// Reflection utilities
@@ -23,30 +25,111 @@ consteval auto nsdms(std::meta::info type) {
   return define_static_array(nonstatic_data_members_of(type, std::meta::access_context::current()));
 }
 
+consteval bool HasAnnotation(std::meta::info member, std::meta::info annotation) {
+  for (auto anno : annotations_of(member)) {
+    if (remove_const(type_of(anno)) == annotation)
+      return true;
+  }
+  return false;
+}
+
+// The arrays that can be flattened: std::array to declare the stored struct, ref_array for a
+// view of it, e.g. a ProxyRef. Both have the template arguments <element type, size>.
+consteval bool IsStdArray(std::meta::info type) {
+  type = remove_cvref(type);
+  return has_template_arguments(type) && template_of(type) == ^^std::array;
+}
+
+consteval bool IsArrayLike(std::meta::info type) {
+  type = remove_cvref(type);
+  return IsStdArray(type) || (has_template_arguments(type) && template_of(type) == ^^rmpp::ref_array);
+}
+
+consteval std::meta::info ArrayElementType(std::meta::info type) {
+  return remove_cv(template_arguments_of(remove_cvref(type))[0]);
+}
+
+consteval size_t ArraySize(std::meta::info type) {
+  return extract<size_t>(template_arguments_of(remove_cvref(type))[1]);
+}
+
+/* A leaf is what a SplitOp index refers to: a whole member (elem == -1), or one element of an
+ * array member annotated with [[= rmpp::flatten]], which a SplitOp can place in its own partition.
+ */
+struct Leaf {
+  std::meta::info member;
+  int elem;
+};
+
+consteval std::vector<Leaf> GetLeaves(std::meta::info type) {
+  std::vector<Leaf> leaves;
+  for (auto m : nonstatic_data_members_of(type, std::meta::access_context::unchecked())) {
+    if (!HasAnnotation(m, ^^rmpp::flatten_t)) {
+      leaves.push_back({m, -1});
+      continue;
+    }
+    // Uncaught in constant evaluation, so it is a compile error
+    if (!IsArrayLike(type_of(m)))
+      throw "flatten can only annotate std::array and ref_array members";
+    for (size_t e = 0; e < ArraySize(type_of(m)); ++e)
+      leaves.push_back({m, static_cast<int>(e)});
+  }
+  return leaves;
+}
+
+consteval size_t LeafCount(std::meta::info type) { return GetLeaves(type).size(); }
+
+// Index of the first leaf of `member` of `type`.
+consteval size_t FirstLeaf(std::meta::info type, std::meta::info member) {
+  auto leaves = GetLeaves(type);
+  for (size_t i = 0; i < leaves.size(); ++i) {
+    if (leaves[i].member == member)
+      return i;
+  }
+  throw "FirstLeaf: not a member of the type";
+}
+
 //////////////
 
 consteval auto SplitOp(std::vector<int> indices) {
   return define_static_array(indices);
 }
 
-/* Helper method to get a list of data_member_specs for members in
- * the struct S based on the given a list of indices
+/* Convert an integer to a string. Unlike std::to_string, this is usable in constant
+   evaluation (std::to_chars is constexpr for integers since C++23) */
+constexpr std::string to_str(size_t v) {
+  char buf[20]{}; // Enough digits for any 64-bit value.
+  auto r = std::to_chars(buf, buf + sizeof buf, v);
+  return std::string(buf, r.ptr);
+}
+
+/* Name of the partition member that holds a leaf: the member's name, or `x_e` for element `e`
+ * of a flattened array `x`. Leaves are matched to partition members by this name.
+ */
+consteval std::string LeafName(Leaf leaf) {
+  std::string name(identifier_of(leaf.member));
+  return leaf.elem < 0 ? name : name + "_" + to_str(leaf.elem);
+}
+
+/* Helper method to get a list of data_member_specs for the leaves of the struct S at the
+ * given leaf indices (see GetLeaves). An element leaf is a member of the array's element type.
  */
 template <typename S>
 consteval auto GetMemberSpecs(std::span<const int> indices) {
-  auto members = nonstatic_data_members_of(^^S, std::meta::access_context::unchecked());
+  auto leaves = GetLeaves(^^S);
 
   std::vector<std::meta::info> specs;
   for (auto index : indices) {
-    auto mem_descr = data_member_spec(remove_cvref(type_of(members[index])), {.name = identifier_of(members[index])});
-    specs.push_back(mem_descr);
+    auto leaf = leaves[index];
+    auto type = leaf.elem < 0 ? remove_cvref(type_of(leaf.member)) : ArrayElementType(type_of(leaf.member));
+    specs.push_back(data_member_spec(type, {.name = LeafName(leaf)}));
   }
   return specs;
 }
 
 // clang-format off
 /* Takes a struct In and generate a template specialization of struct Out
- * for each SplitOp provided, containing only the members of struct In, in the
+ * for each SplitOp provided, containing only the leaves of struct In (see GetLeaves), in the
  * order specified by the SplitOp.
  */
 template <typename In, template <size_t> typename Out, typename... SplitOps>
@@ -63,14 +146,6 @@ consteval void DoSplit(SplitOps... ops) {
 };
 
 // clang-format on
-
-/* Convert an integer to a string. Unlike std::to_string, this is usable in constant
-   evaluation (std::to_chars is constexpr for integers since C++23) */
-constexpr std::string to_str(size_t v) {
-  char buf[20]{}; // Enough digits for any 64-bit value.
-  auto r = std::to_chars(buf, buf + sizeof buf, v);
-  return std::string(buf, r.ptr);
-}
 
 /* Convert a list of SplitOps to a string. */
 template <typename... Ops>
@@ -103,26 +178,32 @@ inline size_t AlignSize(size_t size, size_t alignment) {
 
 ///////////////////
 
-/* Get the mapping of the original members to their locations in the partitions.
- * Returns a static array of pairs, where each pair contains the partition index
+/* The type stored in a partition, from a member of a Partitions struct: a pointer to it or a
+ * span of it.
+ */
+consteval std::meta::info PartitionType(std::meta::info partition) {
+  auto t = type_of(partition);
+  return is_pointer_type(t) ? remove_pointer(t) : template_arguments_of(t)[0];
+}
+
+/* Get the mapping of the leaves of the original type (see GetLeaves) to their locations in the
+ * partitions. Returns a static array of pairs, where each pair contains the partition index
  * and the member index within that partition.
  */
 #ifdef __clang__
 #pragma clang diagnostic ignored "-Wreturn-type"
 #endif
 consteval auto find_in_partitions(std::meta::info original_type, std::meta::info partitioned_type) {
-  auto original_members = nsdms(original_type);
+  auto leaves = GetLeaves(original_type);
   auto partitions = nsdms(partitioned_type);
-  std::vector<std::pair<size_t, size_t>> mapping(original_members.size());
+  std::vector<std::pair<size_t, size_t>> mapping(leaves.size());
 
   for (size_t ip = 0; ip < partitions.size(); ++ip) {
-    auto partition_type = is_pointer_type(type_of(partitions[ip])) ? remove_pointer(type_of(partitions[ip]))
-                                                                   : template_arguments_of(type_of(partitions[ip]))[0];
-    auto partition_members = nsdms(partition_type);
+    auto partition_members = nsdms(PartitionType(partitions[ip]));
     for (size_t im = 0; im < partition_members.size(); ++im) {
-      for (size_t io = 0; io < original_members.size(); ++io) {
-        if (identifier_of(original_members[io]) == identifier_of(partition_members[im])) {
-          mapping[io] = {ip, im};
+      for (size_t il = 0; il < leaves.size(); ++il) {
+        if (LeafName(leaves[il]) == identifier_of(partition_members[im])) {
+          mapping[il] = {ip, im};
           break;
         }
       }
@@ -132,23 +213,54 @@ consteval auto find_in_partitions(std::meta::info original_type, std::meta::info
   return std::define_static_array(mapping);
 }
 
+// Reference to leaf L of ProxyRef in the element at `index` of the partitions p, a struct of
+// pointers or spans.
+template <size_t L, typename ProxyRef, typename Partitions>
+decltype(auto) LeafRef(const Partitions &p, size_t index) {
+  constexpr auto location = find_in_partitions(^^ProxyRef, ^^Partitions)[L];
+  constexpr auto partition = nsdms(^^Partitions)[location.first];
+  constexpr auto member = nsdms(PartitionType(partition))[location.second];
+  return (p.[:partition:][index].[:member:]);
+}
+
+// Initializer of member I of ProxyRef: a reference to its leaf, or for a flattened member, a
+// ref_array of the references to its element leaves, which may be in different partitions.
+template <size_t I, typename ProxyRef, typename Partitions>
+decltype(auto) MemberRef(const Partitions &p, size_t index) {
+  constexpr auto m = nsdms(^^ProxyRef)[I];
+  constexpr auto first = FirstLeaf(^^ProxyRef, m);
+  if constexpr (HasAnnotation(m, ^^rmpp::flatten_t)) {
+    using R = [:remove_cvref(type_of(m)):];
+    return [&]<size_t... Es>(std::index_sequence<Es...>) {
+      return R{{&LeafRef<first + Es, ProxyRef>(p, index)...}};
+    }(std::make_index_sequence<ArraySize(type_of(m))>());
+  } else {
+    return LeafRef<first, ProxyRef>(p, index);
+  }
+}
+
+template <typename ProxyRef, typename Partitions>
+ProxyRef MakeProxyRef(const Partitions &p, size_t index) {
+  return [&]<size_t... Is>(std::index_sequence<Is...>) {
+    return ProxyRef{MemberRef<Is, ProxyRef>(p, index)...};
+  }(std::make_index_sequence<nsdms(^^ProxyRef).size()>());
+}
+
 /// A container that takes substructures with a subset of the members of ProxyRef in its
 /// template parameters T..., and stores each substructure in a separate array.
 /// The substructure arrays are stored contiguously in memory, aligned to the size of a cacheline.
 template <typename ProxyRef, typename... T>
 struct PartitionedContainerContiguous {
 private:
-  static_assert(nsdms(^^ProxyRef).size() == (... + nsdms(^^T).size()),
-                "PartitionedContainerContiguous: Total number of members in substructures"
-                "must equal number of members in ProxyRef");
+  static_assert(LeafCount(^^ProxyRef) == (... + nsdms(^^T).size()),
+                "PartitionedContainerContiguous: Total number of members in substructures "
+                "must equal number of leaves in ProxyRef");
   struct Partitions;
   consteval { define_aggregate(^^Partitions, {data_member_spec(substitute(^^std::span, {^^T}), { .name=std::string("p") + GetSplitOpsString<T>() })...}); }
 
   Partitions p;
   std::byte *storage;
   size_t n;
-
-  static constexpr auto mapping = find_in_partitions(^^ProxyRef, ^^Partitions);
 
 public:
   static size_t ComputeSize(size_t n, size_t alignment) { return (0 + ... + AlignSize(n * sizeof(T), alignment)); }
@@ -166,15 +278,7 @@ public:
     }
   }
 
-  inline ProxyRef operator[](const size_t index) const {
-    return [&]<size_t... Is>(std::index_sequence<Is...>) constexpr -> ProxyRef {
-      constexpr auto partitions = nsdms(^^Partitions);
-      return ProxyRef{
-          p.[:partitions[mapping[Is].first]:][index].[:nsdms(template_arguments_of(type_of(
-                                                           partitions[mapping[Is].first]))[0])[mapping[Is].second
-      ]:]...};
-    }(std::make_index_sequence<nsdms(^^ProxyRef).size()>());
-  }
+  inline ProxyRef operator[](const size_t index) const { return MakeProxyRef<ProxyRef>(p, index); }
 
   size_t size() const { return n; }
 
@@ -201,16 +305,14 @@ public:
 template <typename ProxyRef, typename... T>
 struct PartitionedContainer {
 private:
-  static_assert(nsdms(^^ProxyRef).size() == (... + nsdms(^^T).size()),
+  static_assert(LeafCount(^^ProxyRef) == (... + nsdms(^^T).size()),
                 "PartitionedContainer: Total number of members in partitions "
-                "must equal number of members in ProxyRef");
+                "must equal number of leaves in ProxyRef");
   struct Partitions;
   consteval { define_aggregate(^^Partitions, { data_member_spec(add_pointer(^^T), { .name=std::string("p") + GetSplitOpsString<T>() })... }); }
 
   Partitions p;
   size_t n;
-
-  static constexpr auto mapping = find_in_partitions(^^ProxyRef, ^^Partitions);
 
 public:
   PartitionedContainer(size_t n, size_t alignment) : n(n) {
@@ -221,14 +323,7 @@ public:
     }
   }
 
-  inline ProxyRef operator[](const size_t index) const {
-    return [&]<size_t... Is>(std::index_sequence<Is...>) constexpr -> ProxyRef {
-      constexpr auto partitions = nsdms(^^Partitions);
-      return ProxyRef{
-          p.[:partitions[mapping[Is].first]:][index].[:nsdms(remove_pointer(type_of(
-                                                           partitions[mapping[Is].first])))[mapping[Is].second]:]...};
-    }(std::make_index_sequence<nsdms(^^ProxyRef).size()>());
-  }
+  inline ProxyRef operator[](const size_t index) const { return MakeProxyRef<ProxyRef>(p, index); }
 
   size_t size() const { return n; }
 
@@ -241,6 +336,13 @@ public:
     }
   }
 };
+
+consteval std::meta::info make_layout(std::vector<std::vector<int>> groups) {
+  std::vector<std::meta::info> gs;
+  for (const auto& g : groups)
+    gs.push_back(std::meta::reflect_constant_array(g));  // reflects a const int[]
+  return std::meta::reflect_constant_array(gs);          // reflects a const info[]
+}
 
 } // namespace struct_splitter
 
