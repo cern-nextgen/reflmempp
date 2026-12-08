@@ -50,7 +50,7 @@ consteval auto GetMemberSpecs(std::span<const int> indices) {
  * order specified by the SplitOp.
  */
 template <typename In, template <size_t> typename Out, typename... SplitOps>
-consteval void SplitStruct(SplitOps... ops) {
+consteval void DoSplit(SplitOps... ops) {
   auto unpack_op = [](std::span<const int> op) {
     std::vector<std::meta::info> unpacked;
     for (size_t i : op) {

@@ -10,7 +10,7 @@
 #include <vector>
 
 using struct_splitter::PartitionedContainer;
-using struct_splitter::SplitStruct;
+using struct_splitter::DoSplit;
 using struct_splitter::SplitOp;
 
 // Partitionings of a struct with n top-level members, as lists of member indices per partition.
@@ -65,7 +65,7 @@ private:
 
   consteval {
     for (const auto &p : Partitioning::of(member_count()))
-      SplitStruct<S, Sub>(SplitOp(p));
+      DoSplit<S, Sub>(SplitOp(p));
   }
 
   // PartitionedContainer<S, Sub<p0...>, Sub<p1...>, ...>

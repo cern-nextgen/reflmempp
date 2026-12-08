@@ -45,7 +45,7 @@ struct SubPoint;
 
 consteval {
   // Each SplitOp lists member indices of Point: x = 0, y = 1, z = 2
-  SplitStruct<Point, SubPoint>(SplitOp({1, 2, 0}), SplitOp({0}), SplitOp({1}), SplitOp({2}), SplitOp({2, 1}));
+  DoSplit<Point, SubPoint>(SplitOp({1, 2, 0}), SplitOp({0}), SplitOp({1}), SplitOp({2}), SplitOp({2, 1}));
 }
 
 using PointAoS   = PartitionedContainer<Point, SubPoint<1, 2, 0>>;                 // yzx yzx yzx
