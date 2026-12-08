@@ -4,11 +4,11 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 
-TEST(P4380, ComputeSize) {
+TEST(P4380, compute_size) {
   // One array per scalar member (x, y, z, inner.a, inner.b), each rounded up to 64 bytes.
-  EXPECT_EQ(P4380SoA<Point>::SoA::ComputeSize(3), 5 * 64u);
+  EXPECT_EQ(P4380SoA<Point>::SoA::compute_size(3), 5 * 64u);
   // float, int, unsigned int: 16 * 4 = 64 bytes; double, unsigned long: 16 * 8 = 128 bytes.
-  EXPECT_EQ(P4380SoA<Point>::SoA::ComputeSize(16), 3 * 64u + 2 * 128u);
+  EXPECT_EQ(P4380SoA<Point>::SoA::compute_size(16), 3 * 64u + 2 * 128u);
 }
 
 // Arrays follow the member declaration order (nested members in place), each starting at a
@@ -25,7 +25,7 @@ TEST(P4380, ArraysInDeclarationOrderAndAligned) {
 }
 
 TEST(P4380, PushBack) {
-  AlignedBuffer<64> buf{P4380SoA<Point>::SoA::ComputeSize(2)};
+  AlignedBuffer<64> buf{P4380SoA<Point>::SoA::compute_size(2)};
   P4380SoA<Point>::SoA c(buf.data.get(), buf.size, 2);
   EXPECT_EQ(c.size(), 0u);
 

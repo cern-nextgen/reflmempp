@@ -123,15 +123,15 @@ consteval bool is_reflection(std::meta::info r) {
   return extract<bool>(std::meta::substitute(^^Reflection, {r}));
 }
 
-consteval bool type_is_struct(std::meta::info r) {
+consteval bool is_struct(std::meta::info r) {
   return extract<bool>(std::meta::substitute(^^Struct, {r}));
 }
 
-consteval bool type_is_container(std::meta::info r) {
+consteval bool is_container(std::meta::info r) {
   return extract<bool>(std::meta::substitute(^^Container, {r}));
 }
 
-consteval bool type_is_nested_container(std::meta::info r) {
+consteval bool is_nested_container(std::meta::info r) {
   return extract<bool>(std::meta::substitute(^^NestedContainer, {r}));
 }
 

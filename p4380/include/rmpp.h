@@ -24,7 +24,7 @@ struct ValHelper {
 
 template <typename S, size_t Alignment>
 class AoS2SoA {
-  static_assert(type_is_struct(^^S));
+  static_assert(is_struct(^^S));
 
 private:
   std::span<std::byte> storage;
@@ -42,17 +42,17 @@ private:
   /// Member: member to compute the size for
   /// size: in bytes
   template <std::meta::info Member>
-  constexpr static size_t compute_size(size_t n) {
+  constexpr static size_t compute_member_size(size_t n) {
     constexpr auto id = identifier_of(Member);
     constexpr auto type = remove_cvref(type_of(Member));
 
-    if constexpr (type_is_container(type)) {
+    if constexpr (is_container(type)) {
       constexpr auto value_type = get_scalar_type(type);
       return align_size(n * max_inner_array_elem * sizeof(typename[: value_type :]));
-    } else if constexpr (type_is_struct(type)) {
+    } else if constexpr (is_struct(type)) {
       size_t struct_size = 0;
       template for (constexpr auto &m : std::define_static_array(nsdms(type))) {
-        struct_size += compute_size<m>(n);
+        struct_size += compute_member_size<m>(n);
       }
       return struct_size;
     }
@@ -113,10 +113,10 @@ public:
   /// -------------------------------------------------------------------------------------
   /// Computes the total size needed for the storage buffer in bytes, to store n data
   /// elements in each SoA member. 
-  static size_t ComputeSize(size_t n) {
+  static size_t compute_size(size_t n) {
     size_t size = 0;
     template for (constexpr auto &m : std::define_static_array(nsdms(^^S))) {
-      size += compute_size<m>(n);
+      size += compute_member_size<m>(n);
     }
     return size;
   }

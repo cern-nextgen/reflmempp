@@ -10,11 +10,11 @@
 #include <vector>
 
 using struct_splitter::PartitionedContainer;
-using struct_splitter::DoSplit;
+using struct_splitter::do_split;
 using struct_splitter::SplitOp;
 
 // Partitionings of a struct with n leaves (members, or elements of [[= flatten]] arrays, see
-// struct_splitter::GetLeaves), as lists of leaf indices per partition.
+// struct_splitter::get_leaves), as lists of leaf indices per partition.
 // They are defined in terms of n so that they apply to any struct. A nested struct is not split
 // further, so e.g. Point::inner is stored as one Inner per element.
 
@@ -61,12 +61,12 @@ struct SplitLayout {
 
 private:
   static consteval int leaf_count() {
-    return struct_splitter::LeafCount(^^S);
+    return struct_splitter::leaf_count(^^S);
   }
 
   consteval {
     for (const auto &p : Partitioning::of(leaf_count()))
-      DoSplit<S, Sub>(SplitOp(p));
+      do_split<S, Sub>(SplitOp(p));
   }
 
   // PartitionedContainer<S, Sub<p0...>, Sub<p1...>, ...>

@@ -50,7 +50,7 @@ using SoA = rmpp::AoS2SoA<Particle, 64>;
 
 int main() {
   constexpr size_t n = 3;
-  const size_t buf_size = SoA::ComputeSize(n);
+  const size_t buf_size = SoA::compute_size(n);
   alignas(64) std::vector<std::byte> buf(buf_size);
   SoA maos(buf.data(), buf.size(), n);
 

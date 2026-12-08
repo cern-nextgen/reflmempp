@@ -21,7 +21,7 @@ namespace flatten_test {
   template <size_t... Is>
   struct Sub;
   consteval {
-    DoSplit<S, Sub>(SplitOp({1}), SplitOp({3}), SplitOp({4}), SplitOp({0, 1, 2}), SplitOp({4, 2}));
+    do_split<S, Sub>(SplitOp({1}), SplitOp({3}), SplitOp({4}), SplitOp({0, 1, 2}), SplitOp({4, 2}));
   }
 
   consteval std::string_view name(std::meta::info type, size_t i) {
@@ -34,7 +34,7 @@ namespace flatten_test {
 
 TEST(StructSplitter, flatten_arrays) {
   using namespace flatten_test;
-  static_assert(struct_splitter::LeafCount(^^S) == 5);
+  static_assert(struct_splitter::leaf_count(^^S) == 5);
 
   // An element leaf is named <member>_<index> and has the element type without const
   static_assert(name(^^Sub<1>, 0) == "c_1");

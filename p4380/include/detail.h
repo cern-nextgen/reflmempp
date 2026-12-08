@@ -42,10 +42,10 @@ consteval std::meta::token_sequence gen_value_type(std::meta::info S) {
     auto type = remove_cvref(type_of(member));
     auto name = identifier_of(member);
 
-    if (type_is_container(type)) {
+    if (is_container(type)) {
       auto value_type = get_scalar_type(type);
       decl_tokens += ^^{ std::vector<\(value_type)> \(id(name)); };
-    } else if (type_is_struct(type) && nsdms(type).size() > 0) {
+    } else if (is_struct(type) && nsdms(type).size() > 0) {
       // Get tokens for declaring a version of the nested struct
       // with span members. Skip the declaration if the struct
       // has already been declared in the current scope.
@@ -92,11 +92,11 @@ consteval std::meta::token_sequence gen_soa_members(std::meta::info S) {
     auto type = dealias(remove_cvref(type_of(member)));
     auto name = identifier_of(member);
 
-    if (type_is_container(type)) {
+    if (is_container(type)) {
       auto value_type = get_scalar_type(type);
       decl_tokens += ^^{ std::span<\(value_type)> \(id(name)); };
       decl_tokens += ^^{ std::vector<size_t> \(id(name, "_offsets")); };
-    } else if (type_is_struct(type) && nsdms(type).size() > 0) {
+    } else if (is_struct(type) && nsdms(type).size() > 0) {
       // Get tokens for declaring a version of the nested struct
       // with span members. Skip the declaration if the struct
       // has already been declared in the current scope.
@@ -135,7 +135,7 @@ consteval std::meta::token_sequence gen_soa_init(std::meta::info member, std::me
   auto soa_member = identifier_of(member);
   auto type = remove_cvref(type_of(member));
 
-  if (type_is_container(type)) {
+  if (is_container(type)) {
     auto value_type = get_scalar_type(type);
 
     // Inject span initialization for the current vector member.
@@ -150,7 +150,7 @@ consteval std::meta::token_sequence gen_soa_init(std::meta::info member, std::me
 
     // Tokens for computing the offset into the storage for the next member.
     offset_tokens += ^^{ + align_size(\(id_tokens).size_bytes()) };
-  } else if (type_is_struct(type) && nsdms(type).size() > 0) {
+  } else if (is_struct(type) && nsdms(type).size() > 0) {
     // Recursively initialize nested struct members. Add the identifier of
     // the current member to the id_tokens to access the members of the
     // nested struct.
@@ -174,7 +174,7 @@ consteval std::meta::token_sequence gen_soa_init(std::meta::info member, std::me
 consteval void gen_push_back(std::meta::info member, std::meta::token_sequence id_tokens) {
   auto type = remove_cvref(type_of(member));
 
-  if (type_is_container(type)) {
+  if (is_container(type)) {
     auto name = identifier_of(member);
     auto value_type = get_scalar_type(type);
 
@@ -187,7 +187,7 @@ consteval void gen_push_back(std::meta::info member, std::meta::token_sequence i
 
     queue_injection(
         ^^{ \(id(name, "_offsets"))[m_size + 1] = \(id(name, "_offsets"))[m_size] + obj.\(id_tokens).size(); });
-  } else if (type_is_struct(type) && nsdms(type).size() > 0) {
+  } else if (is_struct(type) && nsdms(type).size() > 0) {
     for (auto submember : nsdms(type)) {
       gen_push_back(submember, ^^{ \(id_tokens).\(id(identifier_of(submember)))});
     }
@@ -210,11 +210,11 @@ consteval std::meta::token_sequence generate_view_tokens(std::meta::info member,
   auto name = identifier_of(member);
   auto type = type_of(member);
 
-  if (type_is_container(type)) {
+  if (is_container(type)) {
     auto offset = ^^{ \(id(name, "_offsets"))[idx] };
     auto size = ^^{ \(id(name, "_offsets"))[idx + 1] - \(offset) };
     return ^^{ \(id_tokens).subspan(\(offset), \(size)) };
-  } else if (type_is_struct(type) && nsdms(type).size() > 0) {
+  } else if (is_struct(type) && nsdms(type).size() > 0) {
     // Recursively initialize nested struct members. Add the identifier of
     // the current member to the id_tokens to access the members of the
     // nested struct.

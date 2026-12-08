@@ -33,14 +33,14 @@ struct P4380SoA {
   // members. Variable-length span members hold up to rmpp::max_inner_array_elem values each.
   using value_type = typename SoA::value_type;
 
-  explicit P4380SoA(size_t n) : buf(SoA::ComputeSize(n)), c(buf.data.get(), buf.size, n) {
+  explicit P4380SoA(size_t n) : buf(SoA::compute_size(n)), c(buf.data.get(), buf.size, n) {
     for (size_t i = 0; i < n; ++i) {
       c.push_back(value_type{});
     }
   }
 
   P4380SoA(std::initializer_list<value_type> values)
-      : buf(SoA::ComputeSize(values.size())), c(buf.data.get(), buf.size, values.size()) {
+      : buf(SoA::compute_size(values.size())), c(buf.data.get(), buf.size, values.size()) {
     for (const auto &v : values) {
       c.push_back(v);
     }

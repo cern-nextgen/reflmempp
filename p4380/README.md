@@ -20,7 +20,7 @@ Create the SoA in a user-provided buffer:
 using SoA = rmpp::AoS2SoA<S, 64>;
 
 const size_t n = 100;
-const size_t buf_size = SoA::ComputeSize(n);
+const size_t buf_size = SoA::compute_size(n);
 alignas(64) std::vector<std::byte> buf(buf_size);
 SoA s(buf.data(), buf.size(), n);
 

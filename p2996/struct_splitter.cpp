@@ -5,7 +5,7 @@
 #include <print>
 
 using struct_splitter::PartitionedContainer;
-using struct_splitter::DoSplit;
+using struct_splitter::do_split;
 using struct_splitter::SplitOp;
 
 struct Point {
@@ -19,7 +19,7 @@ struct SubPoint;
 
 // Each SplitOp lists member indices of Point (x = 0, y = 1, z = 2) and defines a
 // specialization SubPoint<Is...> holding only those members, in that order.
-consteval { DoSplit<Point, SubPoint>(SplitOp({1, 2, 0}), SplitOp({0}), SplitOp({1}), SplitOp({2}), SplitOp({2, 1})); }
+consteval { do_split<Point, SubPoint>(SplitOp({1, 2, 0}), SplitOp({0}), SplitOp({1}), SplitOp({2}), SplitOp({2, 1})); }
 
 using PointAoS = PartitionedContainer<Point, SubPoint<1, 2, 0>>;                     // yzx yzx yzx
 using PointSoA = PartitionedContainer<Point, SubPoint<0>, SubPoint<1>, SubPoint<2>>; // xxx yyy zzz

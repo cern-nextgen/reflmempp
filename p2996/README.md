@@ -45,7 +45,7 @@ struct SubPoint;
 
 consteval {
   // Each SplitOp lists member indices of Point: x = 0, y = 1, z = 2
-  DoSplit<Point, SubPoint>(SplitOp({1, 2, 0}), SplitOp({0}), SplitOp({1}), SplitOp({2}), SplitOp({2, 1}));
+  do_split<Point, SubPoint>(SplitOp({1, 2, 0}), SplitOp({0}), SplitOp({1}), SplitOp({2}), SplitOp({2, 1}));
 }
 
 using PointAoS   = PartitionedContainer<Point, SubPoint<1, 2, 0>>;                 // yzx yzx yzx
@@ -68,16 +68,16 @@ struct Hit {
 template <size_t... Is>
 struct SubHit;
 
-consteval { DoSplit<Hit, SubHit>(SplitOp({0}), SplitOp({1}), SplitOp({2}), SplitOp({3})); }
+consteval { do_split<Hit, SubHit>(SplitOp({0}), SplitOp({1}), SplitOp({2}), SplitOp({3})); }
 
 using HitSoA = PartitionedContainer<Hit, SubHit<0>, SubHit<1>, SubHit<2>, SubHit<3>>;  // xxx yyy zzz lll
 
 HitSoA h(n, 64);
 h[0].pos[1] = 2.0f;  // AoS-style access, stored in the array of SubHit<1>{float pos_1}
 ```
-`struct_splitter::LeafCount(^^S)` gives the number of leaves, e.g. to generate layouts. `flatten` on a member that is not a `std::array` or `ref_array` is a compile error.
+`struct_splitter::leaf_count(^^S)` gives the number of leaves, e.g. to generate layouts. `flatten` on a member that is not a `std::array` or `ref_array` is a compile error.
 
-`PartitionedContainer` allocates each array separately. `PartitionedContainerContiguous` stores all arrays in one user-provided buffer of size `ComputeSize(n, alignment)`. See `struct_splitter.cpp` for an example and `../tests/struct_splitter_layout.h` for the layouts under test.
+`PartitionedContainer` allocates each array separately. `PartitionedContainerContiguous` stores all arrays in one user-provided buffer of size `compute_size(n, alignment)`. See `struct_splitter.cpp` for an example and `../tests/struct_splitter_layout.h` for the layouts under test.
 
 ## Build
 Requires a compiler supporting P2996 reflection. See the top-level [README](../README.md). The tests are in `../tests` (`wrapper_tests`, `struct_splitter_tests`).

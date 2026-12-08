@@ -13,7 +13,7 @@
 using rmpp::flatten;
 using rmpp::nsdms;
 using rmpp::ref_array;
-using rmpp::type_is_struct;
+using rmpp::is_struct;
 
 // Reference members, so that a Point can be a view of one element of any layout.
 struct Inner {
@@ -91,9 +91,9 @@ const std::byte *addr(const T &v) {
   return reinterpret_cast<const std::byte *>(&v);
 }
 
-// The elements of a flattened array are separate leaves, so it is checked before type_is_struct,
+// The elements of a flattened array are separate leaves, so it is checked before is_struct,
 // which a ref_array also satisfies.
-consteval bool type_is_ref_array(std::meta::info type) {
+consteval bool is_ref_array(std::meta::info type) {
   type = remove_cvref(type);
   return has_template_arguments(type) && template_of(type) == ^^rmpp::ref_array;
 }
@@ -103,10 +103,10 @@ template <typename S>
 std::vector<const std::byte *> member_addrs(const S &s) {
   std::vector<const std::byte *> r;
   template for (constexpr auto m : std::define_static_array(nsdms(^^S))) {
-    if constexpr (type_is_ref_array(type_of(m))) {
+    if constexpr (is_ref_array(type_of(m))) {
       for (size_t d = 0; d < s.[:m:].size(); ++d)
         r.push_back(addr(s.[:m:][d]));
-    } else if constexpr (type_is_struct(type_of(m))) {
+    } else if constexpr (is_struct(type_of(m))) {
       auto nested = member_addrs(s.[:m:]);
       r.insert(r.end(), nested.begin(), nested.end());
     } else {
@@ -123,10 +123,10 @@ std::vector<std::string> member_names(const std::string &prefix = "") {
   std::vector<std::string> r;
   template for (constexpr auto m : std::define_static_array(nsdms(^^S))) {
     std::string name = prefix + std::string(identifier_of(m));
-    if constexpr (type_is_ref_array(type_of(m))) {
+    if constexpr (is_ref_array(type_of(m))) {
       for (size_t d = 0; d < [:type_of(m):]::size(); ++d)
         r.push_back(name + "[" + std::to_string(d) + "]");
-    } else if constexpr (type_is_struct(type_of(m))) {
+    } else if constexpr (is_struct(type_of(m))) {
       auto nested = member_names<typename[: type_of(m) :]>(name + ".");
       r.insert(r.end(), nested.begin(), nested.end());
     } else {
