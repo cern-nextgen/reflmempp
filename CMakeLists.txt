@@ -11,6 +11,30 @@ if(BUILD_TESTS)
     enable_testing()
 endif()
 
+# Subdirectories may use compilers with different standard libraries (e.g. GCC with libstdc++
+# and clang with libc++), and GoogleTest must be built against the same one as the tests.
+set(GTEST_LIBCXX_DIR "" CACHE PATH "GTest CMake config dir for a GoogleTest built with libc++")
+set(GTEST_LIBSTDCXX_DIR "" CACHE PATH "GTest CMake config dir for a GoogleTest built with libstdc++")
+
+# Find the GoogleTest matching the standard library in REFLECTION_LINK_FLAGS (set by
+# set_reflection_flags()). Imported targets are directory-scoped, so each subdirectory gets its
+# own GTest:: targets. Falls back to the default GTest_DIR / system search if the matching
+# GTEST_*_DIR is empty.
+function(find_gtest)
+    if("-stdlib=libc++" IN_LIST REFLECTION_LINK_FLAGS)
+        set(dir "${GTEST_LIBCXX_DIR}")
+    else()
+        set(dir "${GTEST_LIBSTDCXX_DIR}")
+    endif()
+    if(dir)
+        # A normal variable shadows the cached GTest_DIR for this find only.
+        set(GTest_DIR "${dir}")
+        find_package(GTest REQUIRED CONFIG NO_DEFAULT_PATH)
+    else()
+        find_package(GTest REQUIRED)
+    endif()
+endfunction()
+
 # Get the git remote URLs of the LLVM source tree that CMAKE_CXX_COMPILER was
 # built from. Works for a clang run from its build tree (<build>/bin/clang++):
 # <build>/CMakeCache.txt records the source directory, which is a git checkout.
@@ -127,7 +151,7 @@ function(add_reflection_test name)
     if(NOT BUILD_TESTS)
         return()
     endif()
-    find_package(GTest REQUIRED)
+    find_gtest()
     cmake_parse_arguments(ARG "" "" "INCLUDE_DIRECTORIES" ${ARGN})
     add_executable(${name}_tests ${PROJECT_SOURCE_DIR}/tests/${name}.cpp)
     target_compile_options(${name}_tests PRIVATE ${REFLECTION_COMPILE_FLAGS})
@@ -146,7 +170,7 @@ function(add_common_tests)
     if(NOT BUILD_TESTS)
         return()
     endif()
-    find_package(GTest REQUIRED)
+    find_gtest()
     cmake_parse_arguments(ARG "" "LAYOUT" "ABSTRACTORS;INCLUDE_DIRECTORIES" ${ARGN})
     file(GLOB test_sources CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/common/*.cpp)
     foreach(abstractor ${ARG_ABSTRACTORS})
