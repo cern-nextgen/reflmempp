@@ -4,9 +4,9 @@
 #include <gtest/gtest.h>
 
 TEST(StructSplitter, to_string) {
-  EXPECT_EQ(decltype(SplitAoS<Point>::c)::to_string(), "PartitionedContainer1230");
-  EXPECT_EQ(decltype(SplitSoA<Point>::c)::to_string(), "PartitionedContainer0_1_2_3");
-  EXPECT_EQ(decltype(SplitSoAoS<Point>::c)::to_string(), "PartitionedContainer0_321");
+  EXPECT_EQ(SplitAoS<Point>::C::to_string(), "PartitionedContainer1230");
+  EXPECT_EQ(SplitSoA<Point>::C::to_string(), "PartitionedContainer0_1_2_3");
+  EXPECT_EQ(SplitSoAoS<Point>::C::to_string(), "PartitionedContainer0_321");
 }
 
 // Each element of a [[= flatten]] std::array is a separate leaf, e.g. c is split into leaves 0, 1
@@ -21,7 +21,8 @@ namespace flatten_test {
   template <size_t... Is>
   struct Sub;
   consteval {
-    do_split<S, Sub>(SplitOp({1}), SplitOp({3}), SplitOp({4}), SplitOp({0, 1, 2}), SplitOp({4, 2}));
+    for (std::vector<int> g : std::vector<std::vector<int>>{{1}, {3}, {4}, {0, 1, 2}, {4, 2}})
+      struct_splitter::detail::do_split(^^S, ^^Sub, g);
   }
 
   consteval std::string_view name(std::meta::info type, size_t i) {
@@ -34,7 +35,7 @@ namespace flatten_test {
 
 TEST(StructSplitter, flatten_arrays) {
   using namespace flatten_test;
-  static_assert(struct_splitter::leaf_count(^^S) == 5);
+  static_assert(struct_splitter::detail::leaf_count(^^S) == 5);
 
   // An element leaf is named <member>_<index> and has the element type without const
   static_assert(name(^^Sub<1>, 0) == "c_1");

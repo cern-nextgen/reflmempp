@@ -1,4 +1,4 @@
-// Compile with clang-p2996
+// Requires P2996 reflection, e.g. clang-p2996 or GCC 16.
 #ifndef STRUCT_SPLITTER_H
 #define STRUCT_SPLITTER_H
 
@@ -14,6 +14,7 @@
 #include <iostream>
 #include <new>
 #include <ranges>
+#include <memory>
 
 #include "utils.h"
 
@@ -45,6 +46,7 @@ consteval bool is_array_like(std::meta::info type) {
   return is_std_array(type) || (has_template_arguments(type) && template_of(type) == ^^rmpp::ref_array);
 }
 
+namespace detail {
 consteval std::meta::info array_element_type(std::meta::info type) {
   return remove_cv(template_arguments_of(remove_cvref(type))[0]);
 }
@@ -53,8 +55,8 @@ consteval size_t array_size(std::meta::info type) {
   return extract<size_t>(template_arguments_of(remove_cvref(type))[1]);
 }
 
-/* A leaf is what a SplitOp index refers to: a whole member (elem == -1), or one element of an
- * array member annotated with [[= rmpp::flatten]], which a SplitOp can place in its own partition.
+/* A leaf is what an index in a layout group refers to: a whole member (elem == -1), or one element
+ * of an array member annotated with [[= rmpp::flatten]], which can be placed in its own partition.
  */
 struct Leaf {
   std::meta::info member;
@@ -91,10 +93,6 @@ consteval size_t first_leaf(std::meta::info type, std::meta::info member) {
 
 //////////////
 
-consteval auto SplitOp(std::vector<int> indices) {
-  return define_static_array(indices);
-}
-
 /* Convert an integer to a string. Unlike std::to_string, this is usable in constant
    evaluation (std::to_chars is constexpr for integers since C++23) */
 constexpr std::string to_str(size_t v) {
@@ -111,12 +109,11 @@ consteval std::string leaf_name(Leaf leaf) {
   return leaf.elem < 0 ? name : name + "_" + to_str(leaf.elem);
 }
 
-/* Helper method to get a list of data_member_specs for the leaves of the struct S at the
- * given leaf indices (see get_leaves). An element leaf is a member of the array's element type.
+/* Helper method to get a list of data_member_specs for the leaves of the struct `in` at the
+ * given leaf indices (see get_leaves).
  */
-template <typename S>
-consteval auto get_member_specs(std::span<const int> indices) {
-  auto leaves = get_leaves(^^S);
+consteval auto get_member_specs(std::meta::info in, std::span<const int> indices) {
+  auto leaves = get_leaves(in);
 
   std::vector<std::meta::info> specs;
   for (auto index : indices) {
@@ -128,47 +125,41 @@ consteval auto get_member_specs(std::span<const int> indices) {
 }
 
 // clang-format off
-/* Takes a struct In and generate a template specialization of struct Out
- * for each SplitOp provided, containing only the leaves of struct In (see get_leaves), in the
- * order specified by the SplitOp.
+/* Define the specialization out<group...> of the class template `out`, with the leaves of
+ * struct `in` (see get_leaves) at the indices in `group`, in that order. Returns it.
  */
-template <typename In, template <size_t> typename Out, typename... SplitOps>
-consteval void do_split(SplitOps... ops) {
-  auto unpack_op = [](std::span<const int> op) {
-    std::vector<std::meta::info> unpacked;
-    for (size_t i : op) {
-      unpacked.push_back(std::meta::reflect_constant(i));
-    }
-    return unpacked;
-  };
+consteval std::meta::info do_split(std::meta::info in, std::meta::info out, std::span<const int> group) {
+  std::vector<std::meta::info> substitute_args;
+  for (int index : group) {
+    substitute_args.push_back(std::meta::reflect_constant(index));
+  }
 
-  (define_aggregate(substitute(^^Out, unpack_op(ops)), get_member_specs<In>(ops)), ...);
+  return define_aggregate(substitute(out, substitute_args), get_member_specs(in, group));
 };
 
 // clang-format on
 
-/* Convert a list of SplitOps to a string. */
-template <typename... Ops>
-constexpr std::string get_split_ops_string() {
-  auto template_args_string = []<std::meta::info R, size_t I>() {
-    static constexpr auto indices = define_static_array(
-        template_arguments_of(R) |
-        std::views::transform([](std::meta::info a) consteval { return extract<size_t>(a); }));
+/* Convert a grouping of leaf indices to a string. */
+constexpr std::string get_grouping_string(std::span<const int> indices) {
+  std::string r = "";
+  for (auto i : indices) {
+    r += to_str(i);
+  }
+  return r;
+}
 
-    std::string r = "";
-
-    if (I != 0)
+/* Convert a layout (reflection of an array of groupings) to a string. Layout is a template
+ * parameter because each grouping must be a constant expression to be spliced.
+ */
+template <std::meta::info Layout>
+std::string get_layout_string() {
+  std::string r = "";
+  template for (constexpr auto group : [: Layout :]) {
+    if (!r.empty())
       r += "_";
-
-    for (size_t idx : indices) {
-      r += to_str(idx);
-    }
-    return r;
-  };
-
-  return [&]<size_t... Is>(std::index_sequence<Is...>) {
-    return (template_args_string.template operator()<^^Ops, Is>() + ...);
-  }(std::make_index_sequence<sizeof...(Ops)>());
+    r += get_grouping_string([: group :]);
+  }
+  return r;
 }
 
 /* Compute the aligned size for a given size and alignment. */
@@ -178,12 +169,12 @@ inline size_t align_size(size_t size, size_t alignment) {
 
 ///////////////////
 
-/* The type stored in a partition, from a member of a Partitions struct: a pointer to it or a
- * span of it.
+/* The type stored in a partition, from a member of a Partitions struct: a pointer to it, a
+ * span of it, or a storage_ptr to an array of it.
  */
-consteval std::meta::info partition_type(std::meta::info partition) {
+consteval std::meta::info get_partition_type(std::meta::info partition) {
   auto t = type_of(partition);
-  return is_pointer_type(t) ? remove_pointer(t) : template_arguments_of(t)[0];
+  return is_pointer_type(t) ? remove_pointer(t) : remove_extent(template_arguments_of(t)[0]);
 }
 
 /* Get the mapping of the leaves of the original type (see get_leaves) to their locations in the
@@ -199,7 +190,7 @@ consteval auto find_in_partitions(std::meta::info original_type, std::meta::info
   std::vector<std::pair<size_t, size_t>> mapping(leaves.size());
 
   for (size_t ip = 0; ip < partitions.size(); ++ip) {
-    auto partition_members = nsdms(partition_type(partitions[ip]));
+    auto partition_members = nsdms(get_partition_type(partitions[ip]));
     for (size_t im = 0; im < partition_members.size(); ++im) {
       for (size_t il = 0; il < leaves.size(); ++il) {
         if (leaf_name(leaves[il]) == identifier_of(partition_members[im])) {
@@ -214,12 +205,12 @@ consteval auto find_in_partitions(std::meta::info original_type, std::meta::info
 }
 
 // Reference to leaf L of ProxyRef in the element at `index` of the partitions p, a struct of
-// pointers or spans.
+// pointers, spans or storage_ptrs.
 template <size_t L, typename ProxyRef, typename Partitions>
 decltype(auto) leaf_ref(const Partitions &p, size_t index) {
   constexpr auto location = find_in_partitions(^^ProxyRef, ^^Partitions)[L];
   constexpr auto partition = nsdms(^^Partitions)[location.first];
-  constexpr auto member = nsdms(partition_type(partition))[location.second];
+  constexpr auto member = nsdms(get_partition_type(partition))[location.second];
   return (p.[:partition:][index].[:member:]);
 }
 
@@ -246,70 +237,108 @@ ProxyRef make_proxy_ref(const Partitions &p, size_t index) {
   }(std::make_index_sequence<nsdms(^^ProxyRef).size()>());
 }
 
-/// A container that takes substructures with a subset of the members of ProxyRef in its
-/// template parameters T..., and stores each substructure in a separate array.
-/// The substructure arrays are stored contiguously in memory, aligned to the size of a cacheline.
-template <typename ProxyRef, typename... T>
+/* Deleter for memory obtained from std::aligned_alloc. */
+template <typename T>
+struct StorageDeleter {
+  void operator()(T *ptr) const { std::free(ptr); }
+};
+
+// Owning pointer to a partition's array; the array form provides operator[].
+template <typename T>
+using storage_ptr = std::unique_ptr<T[], StorageDeleter<T>>;
+} // namespace detail
+
+/// A container that stores the leaves of ProxyRef split into partitions as given by Layout (see
+/// make_layout), each partition in a separate array, and gives AoS-style access through ProxyRef.
+/// The partition arrays are stored contiguously in one buffer, each aligned to `alignment`.
+template <typename ProxyRef, auto Layout>
 struct PartitionedContainerContiguous {
+  // The partition types, Sub<leaf indices...>.
+  template <size_t... Is>
+  struct Sub;
+
 private:
-  static_assert(leaf_count(^^ProxyRef) == (... + nsdms(^^T).size()),
-                "PartitionedContainerContiguous: Total number of members in substructures "
-                "must equal number of leaves in ProxyRef");
   struct Partitions;
-  consteval { define_aggregate(^^Partitions, {data_member_spec(substitute(^^std::span, {^^T}), { .name=std::string("p") + get_split_ops_string<T>() })...}); }
+  consteval {
+    std::vector<std::meta::info> partitions;
+    template for (constexpr auto &group : [: Layout :]) {
+      auto partition_type = detail::do_split(^^ProxyRef, ^^Sub, [: group :]);
+      partitions.push_back(data_member_spec(
+        substitute(^^std::span, { partition_type }),
+                   { .name = std::string("p") + detail::get_grouping_string([: group :]) }));
+    }
+
+    define_aggregate(^^Partitions, partitions);
+  }
 
   Partitions p;
-  std::byte *storage;
+  std::unique_ptr<std::byte[]> storage;
   size_t n;
 
 public:
-  static size_t compute_size(size_t n, size_t alignment) { return (0 + ... + align_size(n * sizeof(T), alignment)); }
+  static size_t compute_size(size_t n, size_t alignment) {
+    size_t size = 0;
+    template for (constexpr auto p : nsdms(^^Partitions)) {
+      using p_type = typename[:detail::get_partition_type(p):];
+      size += detail::align_size(n * sizeof(p_type), alignment);
+    }
+    return size;
+  }
 
   PartitionedContainerContiguous(std::byte *buf, size_t n, size_t alignment) : storage(buf), n(n) {
-    // Assign each partition to its location in the storage vector
+    // Construct each partition at its location in the buffer
     size_t offset = 0;
-    template for (constexpr auto I : std::views::iota(0zu, sizeof...(T))) {
-      using MemType = T...[I];
-      constexpr auto m = nsdms(^^Partitions)[I];
+    template for (constexpr auto &part: nsdms(^^Partitions)) {
+      using p_type = typename[:detail::get_partition_type(part):];
 
       // https://learn.microsoft.com/en-us/cpp/standard-library/new-operators?view=msvc-170#op_new_arr
-      p.[:m:] = std::span<MemType>(std::launder(reinterpret_cast<MemType *>(new (&storage[offset]) MemType[n])), n);
-      offset += align_size(p.[:m:].size_bytes(), alignment);
+      p.[:part:] = std::span<p_type>(std::launder(reinterpret_cast<p_type *>(new (&storage[offset]) p_type[n])), n);
+      offset += detail::align_size(p.[:part:].size_bytes(), alignment);
     }
   }
 
-  inline ProxyRef operator[](const size_t index) const { return make_proxy_ref<ProxyRef>(p, index); }
+  inline ProxyRef operator[](const size_t index) const { return detail::make_proxy_ref<ProxyRef>(p, index); }
 
   size_t size() const { return n; }
 
-  static std::string to_string() { return std::string("PartitionedContainerContiguous") + get_split_ops_string<T...>(); }
+  static std::string to_string() {
+    return std::string("PartitionedContainerContiguous") + detail::get_layout_string<Layout>();
+  }
 
   ~PartitionedContainerContiguous() {
-    // Deallocate each partition
-    template for (constexpr auto I : std::views::iota(0zu, sizeof...(T))) {
-      using MemType = T...[I];
-      constexpr auto m = nsdms(^^Partitions)[I];
-
-      // Need to deallocate each element individually because it is constructed using placement new.
+    // Destroy the elements of each partition
+    template for (constexpr auto &part: nsdms(^^Partitions)) {
+      using p_type = typename[:detail::get_partition_type(part):];
+      // Placement new does not register the elements for destruction, so destroy them explicitly.
       for (size_t i = n - 1; i >= 0; --i) {
-        p.[:m:][i].~MemType();
+        p.[:part:][i].~p_type();
       }
     }
   }
 };
 
-/// A container that takes substructures with a subset of the members of ProxyRef in its
-/// template parameters T..., and stores each substructure in a separate array.
-/// The substructures are stored in separate arrays aligned to cacheline size,
-/// in different memory locations.
-template <typename ProxyRef, typename... T>
+/// A container that stores the leaves of ProxyRef split into partitions as given by Layout (see
+/// make_layout), each partition in a separate array, and gives AoS-style access through ProxyRef.
+/// Each partition array is allocated separately, aligned to `alignment`.
+template <typename ProxyRef, auto Layout>
 struct PartitionedContainer {
+  // The partition types, Sub<leaf indices...>. Public so that users can inspect their layout.
+  template <size_t... Is>
+  struct Sub;
+
 private:
-  static_assert(leaf_count(^^ProxyRef) == (... + nsdms(^^T).size()),
-                "PartitionedContainer: Total number of members in partitions "
-                "must equal number of leaves in ProxyRef");
   struct Partitions;
-  consteval { define_aggregate(^^Partitions, { data_member_spec(add_pointer(^^T), { .name=std::string("p") + get_split_ops_string<T>() })... }); }
+  consteval {
+    std::vector<std::meta::info> partitions;
+    template for (constexpr auto &group : [: Layout :]) {
+      auto p_type = detail::do_split(^^ProxyRef, ^^Sub, [: group :]);
+      partitions.push_back(data_member_spec(
+        dealias(substitute(^^detail::storage_ptr, { p_type })),
+        { .name = std::string("p") + detail::get_grouping_string([: group :]) }));
+    }
+
+    define_aggregate(^^Partitions, partitions);
+  }
 
   Partitions p;
   size_t n;
@@ -317,26 +346,27 @@ private:
 public:
   PartitionedContainer(size_t n, size_t alignment) : n(n) {
     // Allocate each partition
-    template for (constexpr auto m : nsdms(^^Partitions)) {
-      p.[:m:] = static_cast<typename[:type_of(m):]>(std::aligned_alloc(
-                  alignment, align_size(n * sizeof(typename[:remove_pointer(type_of(m)):]), alignment)));
+    template for (constexpr auto &part: nsdms(^^Partitions)) {
+      using p_type = typename[:type_of(part):];
+      using element_type = typename p_type::element_type;
+      p.[:part:] = p_type(
+        static_cast<element_type*>(std::aligned_alloc(
+                  alignment, detail::align_size(n * sizeof(element_type), alignment))), detail::StorageDeleter<element_type>());
+      if (!p.[:part:] && n != 0) { throw std::bad_alloc(); }
     }
   }
 
-  inline ProxyRef operator[](const size_t index) const { return make_proxy_ref<ProxyRef>(p, index); }
+  inline ProxyRef operator[](const size_t index) const { return detail::make_proxy_ref<ProxyRef>(p, index); }
 
   size_t size() const { return n; }
 
-  static std::string to_string() { return std::string("PartitionedContainer") + get_split_ops_string<T...>(); }
-
-  ~PartitionedContainer() {
-    // Deallocate each partition
-    template for (constexpr auto m : nsdms(^^Partitions)) {
-      std::free(p.[:m:]);
-    }
+  static std::string to_string() {
+    return std::string("PartitionedContainer") + detail::get_layout_string<Layout>();
   }
 };
 
+/// A layout for PartitionedContainer(Contiguous): a list of groups of leaf indices of ProxyRef
+/// (see detail::get_leaves), one group per partition, e.g. make_layout({{0}, {2, 1}}).
 consteval std::meta::info make_layout(std::vector<std::vector<int>> groups) {
   std::vector<std::meta::info> gs;
   for (const auto& g : groups)
