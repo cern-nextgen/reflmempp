@@ -7,23 +7,6 @@
 
 #include <gtest/gtest.h>
 #include <initializer_list>
-#include <memory>
-#include <new>
-
-// AoS2SoA aligns each array relative to the start of the buffer, so the buffer itself must be
-// aligned for the arrays to be aligned. std::vector<std::byte> does not guarantee that.
-template <size_t Alignment>
-struct AlignedBuffer {
-  struct Deleter {
-    void operator()(std::byte *p) const { ::operator delete(p, std::align_val_t{Alignment}); }
-  };
-
-  explicit AlignedBuffer(size_t size)
-      : size(size), data(static_cast<std::byte *>(::operator new(size, std::align_val_t{Alignment}))) {}
-
-  size_t size;
-  std::unique_ptr<std::byte, Deleter> data;
-};
 
 template <typename S>
 struct P4380SoA {

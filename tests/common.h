@@ -4,6 +4,8 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
+#include <new>
 #include <span>
 #include <string>
 #include <vector>
@@ -57,7 +59,7 @@ struct Hit {
  * show which abstraction supports what.
  *
  * Members used by the tests:
- *   L<S> l(n);                             // creates l.c with n value-initialized elements
+ *   L<S> l(n);                             // creates l.c with n uninitialized elements
  *   L<S> l({v...});                        // creates l.c from values, e.g. for S = Track
  *   l.c[i]                                 // AoS-style access, returns an S-like view
  *   l.c.x[i], l.c.inner.a[i]               // SoA-style access
@@ -84,6 +86,22 @@ using HitMemberLayouts = std::array<MemberLayout, 4>;  // pos[0], pos[1], pos[2]
 // headers.
 template <typename S, template <typename> class L>
 struct ExpectedLayout;
+
+// A user-allocated buffer, for abstractors that construct their arrays in external storage.
+// They align each array relative to the start of the buffer, so the buffer itself must be
+// aligned for the arrays to be aligned. std::vector<std::byte> does not guarantee that.
+template <size_t Alignment>
+struct AlignedBuffer {
+  struct Deleter {
+    void operator()(std::byte *p) const { ::operator delete(p, std::align_val_t{Alignment}); }
+  };
+
+  explicit AlignedBuffer(size_t size)
+      : size(size), data(static_cast<std::byte *>(::operator new(size, std::align_val_t{Alignment}))) {}
+
+  size_t size;
+  std::unique_ptr<std::byte, Deleter> data;
+};
 
 // Byte address of an object, so that distances between members of different types can be compared.
 template <typename T>

@@ -9,7 +9,7 @@
 #include <gtest/gtest.h>
 #include <vector>
 
-using struct_splitter::PartitionedContainer;
+using struct_splitter::PartitionedContainerContiguous;
 using struct_splitter::make_layout;
 
 // Partitionings of a struct with n leaves (members, or elements of [[= flatten]] arrays, see
@@ -47,26 +47,33 @@ consteval int leaf_count() {
   return struct_splitter::detail::leaf_count(^^S);
 }
 
-// Each partition is allocated separately, aligned to `alignment`.
+// The partitions are constructed one after another in a user-allocated buffer, each aligned to
+// `alignment`. buf is declared before c, so that it is destroyed after the elements in it.
 template <typename S>
 struct SplitAoS {
   static constexpr size_t alignment = 64;
-  using C = PartitionedContainer<S, make_layout(rotated(leaf_count<S>()))>;
-  explicit SplitAoS(size_t n) : c(n, alignment) {}
+  using C = PartitionedContainerContiguous<S, make_layout(rotated(leaf_count<S>()))>;
+  explicit SplitAoS(size_t n) : buf(C::compute_size(n, alignment)), c({buf.data.get(), buf.size}, n, alignment) {}
+  std::span<const std::byte> buffer() const { return {buf.data.get(), buf.size}; }
+  AlignedBuffer<alignment> buf;
   C c;
 };
 template <typename S>
 struct SplitSoA {
   static constexpr size_t alignment = 64;
-  using C = PartitionedContainer<S, make_layout(per_member(leaf_count<S>()))>;
-  explicit SplitSoA(size_t n) : c(n, alignment) {}
+  using C = PartitionedContainerContiguous<S, make_layout(per_member(leaf_count<S>()))>;
+  explicit SplitSoA(size_t n) : buf(C::compute_size(n, alignment)), c({buf.data.get(), buf.size}, n, alignment) {}
+  std::span<const std::byte> buffer() const { return {buf.data.get(), buf.size}; }
+  AlignedBuffer<alignment> buf;
   C c;
 };
 template <typename S>
 struct SplitSoAoS {
   static constexpr size_t alignment = 64;
-  using C = PartitionedContainer<S, make_layout(first_apart(leaf_count<S>()))>;
-  explicit SplitSoAoS(size_t n) : c(n, alignment) {}
+  using C = PartitionedContainerContiguous<S, make_layout(first_apart(leaf_count<S>()))>;
+  explicit SplitSoAoS(size_t n) : buf(C::compute_size(n, alignment)), c({buf.data.get(), buf.size}, n, alignment) {}
+  std::span<const std::byte> buffer() const { return {buf.data.get(), buf.size}; }
+  AlignedBuffer<alignment> buf;
   C c;
 };
 

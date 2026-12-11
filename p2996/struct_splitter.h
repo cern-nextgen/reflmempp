@@ -9,8 +9,10 @@
 #endif
 
 #include <array>
+#include <bit>
 #include <cassert>
 #include <charconv>
+#include <cstdint>
 #include <iostream>
 #include <new>
 #include <ranges>
@@ -237,10 +239,14 @@ ProxyRef make_proxy_ref(const Partitions &p, size_t index) {
   }(std::make_index_sequence<nsdms(^^ProxyRef).size()>());
 }
 
-/* Deleter for memory obtained from std::aligned_alloc. */
+/* Deleter for an array of n elements constructed in memory obtained from std::aligned_alloc. */
 template <typename T>
 struct StorageDeleter {
-  void operator()(T *ptr) const { std::free(ptr); }
+  size_t n;
+  void operator()(T *ptr) const {
+    std::destroy_n(ptr, n);
+    std::free(ptr);
+  }
 };
 
 // Owning pointer to a partition's array; the array form provides operator[].
@@ -250,7 +256,8 @@ using storage_ptr = std::unique_ptr<T[], StorageDeleter<T>>;
 
 /// A container that stores the leaves of ProxyRef split into partitions as given by Layout (see
 /// make_layout), each partition in a separate array, and gives AoS-style access through ProxyRef.
-/// The partition arrays are stored contiguously in one buffer, each aligned to `alignment`.
+/// The partition arrays are constructed contiguously in a buffer owned by the caller, each aligned
+/// to `alignment`. The buffer must outlive the container and be at least compute_size bytes.
 template <typename ProxyRef, auto Layout>
 struct PartitionedContainerContiguous {
   // The partition types, Sub<leaf indices...>.
@@ -272,7 +279,6 @@ private:
   }
 
   Partitions p;
-  std::unique_ptr<std::byte[]> storage;
   size_t n;
 
 public:
@@ -285,17 +291,26 @@ public:
     return size;
   }
 
-  PartitionedContainerContiguous(std::byte *buf, size_t n, size_t alignment) : storage(buf), n(n) {
+  PartitionedContainerContiguous(std::span<std::byte> buf, size_t n, size_t alignment) : n(n) {
+    // Partition offsets are multiples of `alignment` from the start of buf, so buf must be aligned too
+    assert(std::has_single_bit(alignment)); // check that alignment is a power of two
+    assert(reinterpret_cast<std::uintptr_t>(buf.data()) % alignment == 0);
+    assert(buf.size() >= compute_size(n, alignment));
+
     // Construct each partition at its location in the buffer
     size_t offset = 0;
     template for (constexpr auto &part: nsdms(^^Partitions)) {
       using p_type = typename[:detail::get_partition_type(part):];
+      assert(alignment % alignof(p_type) == 0);
 
-      // https://learn.microsoft.com/en-us/cpp/standard-library/new-operators?view=msvc-170#op_new_arr
-      p.[:part:] = std::span<p_type>(std::launder(reinterpret_cast<p_type *>(new (&storage[offset]) p_type[n])), n);
+      p.[:part:] = std::span<p_type>(new (buf.data() + offset) p_type[n], n);
       offset += detail::align_size(p.[:part:].size_bytes(), alignment);
     }
   }
+
+  // Copies would destroy the same elements twice. Moves would need to empty the source.
+  PartitionedContainerContiguous(const PartitionedContainerContiguous &) = delete;
+  PartitionedContainerContiguous &operator=(const PartitionedContainerContiguous &) = delete;
 
   inline ProxyRef operator[](const size_t index) const { return detail::make_proxy_ref<ProxyRef>(p, index); }
 
@@ -305,14 +320,10 @@ public:
     return std::string("PartitionedContainerContiguous") + detail::get_layout_string<Layout>();
   }
 
+  // Ends the lifetime of the elements; the buffer is freed or reused by the caller.
   ~PartitionedContainerContiguous() {
-    // Destroy the elements of each partition
     template for (constexpr auto &part: nsdms(^^Partitions)) {
-      using p_type = typename[:detail::get_partition_type(part):];
-      // Placement new does not register the elements for destruction, so destroy them explicitly.
-      for (size_t i = n - 1; i >= 0; --i) {
-        p.[:part:][i].~p_type();
-      }
+      std::destroy_n(p.[:part:].data(), p.[:part:].size());
     }
   }
 };
@@ -345,14 +356,20 @@ private:
 
 public:
   PartitionedContainer(size_t n, size_t alignment) : n(n) {
-    // Allocate each partition
+    assert(std::has_single_bit(alignment)); // check that alignment is a power of two
+
+    // Allocate each partition and default-initialise its elements
     template for (constexpr auto &part: nsdms(^^Partitions)) {
       using p_type = typename[:type_of(part):];
       using element_type = typename p_type::element_type;
-      p.[:part:] = p_type(
-        static_cast<element_type*>(std::aligned_alloc(
-                  alignment, detail::align_size(n * sizeof(element_type), alignment))), detail::StorageDeleter<element_type>());
+      assert(alignment % alignof(element_type) == 0);
+
+      p.[:part:] = p_type(static_cast<element_type *>(std::aligned_alloc(
+                              alignment, detail::align_size(n * sizeof(element_type), alignment))),
+                          detail::StorageDeleter<element_type>{0});
       if (!p.[:part:] && n != 0) { throw std::bad_alloc(); }
+      std::uninitialized_default_construct_n(p.[:part:].get(), n);
+      p.[:part:].get_deleter().n = n;
     }
   }
 

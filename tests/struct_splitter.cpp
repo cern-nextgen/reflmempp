@@ -4,9 +4,9 @@
 #include <gtest/gtest.h>
 
 TEST(StructSplitter, to_string) {
-  EXPECT_EQ(SplitAoS<Point>::C::to_string(), "PartitionedContainer1230");
-  EXPECT_EQ(SplitSoA<Point>::C::to_string(), "PartitionedContainer0_1_2_3");
-  EXPECT_EQ(SplitSoAoS<Point>::C::to_string(), "PartitionedContainer0_321");
+  EXPECT_EQ(SplitAoS<Point>::C::to_string(), "PartitionedContainerContiguous1230");
+  EXPECT_EQ(SplitSoA<Point>::C::to_string(), "PartitionedContainerContiguous0_1_2_3");
+  EXPECT_EQ(SplitSoAoS<Point>::C::to_string(), "PartitionedContainerContiguous0_321");
 }
 
 // Each element of a [[= flatten]] std::array is a separate leaf, e.g. c is split into leaves 0, 1
